@@ -2,6 +2,10 @@
 
 This file always lists every release, newest first, with a link to that version's full notes in [`docs/changelog/`](docs/changelog). Bookmark this page - it's the one link that always shows the current state.
 
+## Unreleased
+- Added: pick one of the aircraft's own official liveries on the Apply screen instead of dropping a download. It's copied into the Career package like any other livery (model parts decompressed, a `livery.cfg` written, since the game ships the original compiled) - not yet confirmed in-game.
+- Fixed: a thumbnail shown from a temporary folder could keep that folder from being deleted.
+
 ## [v1.3.5](docs/changelog/v1.3.5.md)
 - Changed: on the A320neo, A321 and LVFR A330-900, the livery is installed with a `!000` prefix and the Career tags, so Career should pick it over others - not yet confirmed in-game. Apply your livery again after updating. Other aircraft are unchanged.
 

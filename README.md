@@ -41,6 +41,7 @@ If you want this amazing livery from TimHH, you can have it in your career!
 - Flags aircraft that don't support the modern `livery.cfg` format instead of silently failing on them.
 - Lets you drop a third-party livery straight from your downloads (e.g. from flightsim.to): a `.zip`, `.rar` or `.7z` is extracted for you, or you can pick the extracted folder. It previews exactly what will be written, and how much space it needs, before touching disk.
 - Prefers the Dynamic Registration variant when a livery ships one, for a more natural-looking tail number.
+- Can also use one of the aircraft's own official liveries (any paint scheme it came with) instead of a download. The official files are only read: the scheme is copied into the Career package, its compressed model files unpacked and a `livery.cfg` written for it, since MSFS 2024 keeps the original one in compiled files. Not yet confirmed in-game.
 - Tracks everything it installs so you can remove a package cleanly later.
 - Applying a new livery to an aircraft that already has one automatically replaces the old one, so you never end up with two competing Career Livery Manager packages for the same plane. It only ever touches packages it created itself.
 - Checks GitHub Releases on startup and offers a one-click update when a newer version is available.

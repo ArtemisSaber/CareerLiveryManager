@@ -105,24 +105,67 @@
                                 Visibility="{Binding SelectedLivery.HasDr, Converter={StaticResource InverseBoolToVisibility}}">
                             <TextBlock Text="NO DYNAMIC REGISTRATION VARIANT" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
                         </Border>
+                        <Border Style="{StaticResource Tag}" BorderBrush="#1B4A57" Background="#0E1A1F" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="9,4"
+                                Visibility="{Binding IsOfficialSource, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="OFFICIAL LIVERY" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource AccentBrush}"/>
+                        </Border>
+                        <Button Content="Use an official livery instead..." Style="{StaticResource CompactButton}" HorizontalAlignment="Left" Margin="0,16,0,0"
+                                Command="{Binding ChooseOtherSourceCommand}"
+                                Visibility="{Binding HasOfficialLiveries, Converter={StaticResource BoolToVisibility}}"/>
                     </StackPanel>
                 </Grid>
             </StackPanel>
         </Border>
 
+        <!-- The aircraft's own official liveries: a click loads one as the source, like a dropped download. -->
+        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="20,20,10,10" Margin="0,0,0,20"
+                Visibility="{Binding ShowOfficialLiveries, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <TextBlock Text="OR USE AN OFFICIAL LIVERY" Style="{StaticResource SectionLabel}" Margin="0,0,0,6"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,10,14"
+                           Text="Any paint scheme that came with this aircraft. The game keeps each scheme's settings in compiled files the app can't read, so small details such as the registration may differ from the original."/>
+                <ItemsControl ItemsSource="{Binding OfficialLiveries}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource SecondaryButton}" Padding="8" Margin="0,0,10,10" Width="152"
+                                    Command="{Binding DataContext.UseOfficialLiveryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}">
+                                <StackPanel>
+                                    <Border Width="134" Height="76" Background="#0A0D11" CornerRadius="4">
+                                        <Grid>
+                                            <Image Source="{Binding ThumbnailPath, Converter={StaticResource FilePathToImage}}" Stretch="Uniform"/>
+                                            <TextBlock Text="No preview" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="10"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Visibility="{Binding ThumbnailPath, Converter={StaticResource NullToInverseVisibility}}"/>
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Text="{Binding FolderName}" FontSize="11" Margin="0,6,0,0" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
         <!-- Why the chosen folder couldn't be used, or why the livery may be for another aircraft. -->
-        <StackPanel Grid.Row="3">
+        <StackPanel Grid.Row="4">
             <local:Callout Margin="0,0,0,20" Text="{Binding SourceProblemMessage}"
                            Visibility="{Binding SourceProblemMessage, Converter={StaticResource StringToVisibility}}"/>
             <local:Callout Margin="0,0,0,20" Text="{Binding AircraftWarning}"
                            Visibility="{Binding AircraftWarning, Converter={StaticResource StringToVisibility}}"/>
         </StackPanel>
 
-        <TextBlock Grid.Row="4" Text="{Binding StatusMessage}" Foreground="{Binding StatusMessageColor}" TextWrapping="Wrap" Margin="0,0,0,20"
+        <TextBlock Grid.Row="5" Text="{Binding StatusMessage}" Foreground="{Binding StatusMessageColor}" TextWrapping="Wrap" Margin="0,0,0,20"
                    FontFamily="{StaticResource MonoFont}" FontSize="12"
                    Visibility="{Binding StatusMessage, Converter={StaticResource StringToVisibility}}"/>
 
-        <StackPanel Grid.Row="5" Margin="0,0,0,20">
+        <StackPanel Grid.Row="6" Margin="0,0,0,20">
             <StackPanel Orientation="Horizontal">
                 <Button Content="Generate preview" Style="{StaticResource SecondaryButton}" Command="{Binding GeneratePreviewCommand}" Margin="0,0,10,0"
                         IsEnabled="{Binding CanGeneratePreview}"/>
@@ -133,7 +176,7 @@
             <local:BusyBar Margin="0,16,0,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"/>
         </StackPanel>
 
-        <Border Grid.Row="6" Style="{StaticResource Card}" Padding="20"
+        <Border Grid.Row="7" Style="{StaticResource Card}" Padding="20"
                 Visibility="{Binding Preview, Converter={StaticResource NullToVisibility}}">
             <StackPanel>
                 <TextBlock Text="WHAT WILL BE ADDED" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>

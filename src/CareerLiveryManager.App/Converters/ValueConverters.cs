@@ -84,15 +84,18 @@ public sealed class FilePathToImageSourceConverter : IValueConverter
 
         try
         {
+            // Decoded from an in-memory copy so no file handle outlives this call: thumbnails shown
+            // from a temporary folder (an extracted archive, a prepared official livery) must not
+            // block deleting that folder when the screen moves on.
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.UriSource = new Uri(path, UriKind.Absolute);
+            image.StreamSource = new MemoryStream(File.ReadAllBytes(path));
             image.EndInit();
             image.Freeze();
             return image;
         }
-        catch (NotSupportedException)
+        catch (Exception ex) when (ex is NotSupportedException or IOException or UnauthorizedAccessException)
         {
             return null;
         }

@@ -21,6 +21,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
     private readonly LogService _log;
     private readonly AppConfig _config;
     private readonly ArchiveExtractor _archiveExtractor = new();
+    private readonly OfficialLiveryProvider _officialLiveryProvider = new();
 
     /// <summary>The temporary folder a dropped .zip was extracted to; the chosen livery is read from here
     /// until another livery replaces it or the screen is left.</summary>
@@ -44,6 +45,18 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
 
     /// <summary>True once a folder has been chosen and contained at least one livery.</summary>
     public bool HasDetectedLiveries => DetectedLiveries.Count > 0;
+
+    /// <summary>The aircraft's own official liveries, any of which can be used instead of a download.</summary>
+    public ObservableCollection<OfficialLiveryInfo> OfficialLiveries { get; } = new();
+
+    public bool HasOfficialLiveries => OfficialLiveries.Count > 0;
+
+    /// <summary>The official liveries are offered next to the drop zone, until a livery is loaded.</summary>
+    public bool ShowOfficialLiveries => HasOfficialLiveries && !HasDetectedLiveries;
+
+    /// <summary>True when the loaded livery is one of the aircraft's official ones, not a download.</summary>
+    [ObservableProperty]
+    private bool _isOfficialSource;
 
     [ObservableProperty]
     private LiverySourceInfo? _selectedLivery;
@@ -112,6 +125,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         Aircraft = aircraft;
         Activity = activity;
         RefreshSimRunning();
+        LoadOfficialLiveries();
 
         _simWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _simWatchTimer.Tick += (_, _) => RefreshSimRunning();
@@ -131,6 +145,44 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
             _extractedFolder = null;
             _archiveExtractor.Delete(folder);
         }
+    }
+
+    private void LoadOfficialLiveries()
+    {
+        try
+        {
+            foreach (var livery in _officialLiveryProvider.List(Aircraft))
+            {
+                OfficialLiveries.Add(livery);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Error($"Couldn't list the official liveries in '{Aircraft.VendorPath}'.", ex);
+        }
+
+        OnPropertyChanged(nameof(HasOfficialLiveries));
+        OnPropertyChanged(nameof(ShowOfficialLiveries));
+    }
+
+    /// <summary>Drops the loaded livery and goes back to choosing one (the drop zone and the official liveries).</summary>
+    [RelayCommand]
+    private void ChooseOtherSource()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        DetectedLiveries.Clear();
+        SelectedLivery = null;
+        Preview = null;
+        IsOfficialSource = false;
+        SourceProblemMessage = string.Empty;
+        StatusMessage = string.Empty;
+        ReleaseExtractedFolder();
+        OnPropertyChanged(nameof(HasDetectedLiveries));
+        OnPropertyChanged(nameof(ShowOfficialLiveries));
     }
 
     /// <summary>Enabled only once a preview has been generated and no apply is already running.</summary>
@@ -270,6 +322,58 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         // Only now that the new livery is in place is the previous extraction no longer needed.
         ReleaseExtractedFolder();
         _extractedFolder = extracted;
+        IsOfficialSource = false;
+    }
+
+    /// <summary>
+    /// Uses one of the aircraft's own official liveries as the source. It's copied into a private
+    /// temporary folder first (model parts decompressed, a livery.cfg written - see
+    /// <see cref="OfficialLiveryProvider"/>), then loaded exactly like a dropped download. The
+    /// Official folder itself is only read.
+    /// </summary>
+    [RelayCommand]
+    private async Task UseOfficialLivery(OfficialLiveryInfo? livery)
+    {
+        if (livery is null || IsBusy)
+        {
+            return;
+        }
+
+        SourceProblemMessage = string.Empty;
+        StatusMessageColor = "#D9A03C";
+        StatusMessage = $"Preparing the official livery {livery.FolderName}...";
+        IsBusy = true;
+
+        string staged;
+        try
+        {
+            staged = await Task.Run(() => _officialLiveryProvider.Stage(livery, Aircraft, _archiveExtractor.WorkspaceRoot));
+            _log.Info($"Prepared official livery '{livery.FolderPath}' in '{staged}'.");
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Couldn't prepare the official livery '{livery.FolderPath}'.", ex);
+            SourceProblemMessage = $"Couldn't read that official livery: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            if (StatusMessage.StartsWith("Preparing", StringComparison.Ordinal))
+            {
+                StatusMessage = string.Empty;
+            }
+        }
+
+        if (!TryLoadFolder(staged))
+        {
+            _archiveExtractor.Delete(staged);
+            return;
+        }
+
+        ReleaseExtractedFolder();
+        _extractedFolder = staged;
+        IsOfficialSource = true;
     }
 
     /// <summary>Inspects a folder and, if it holds liveries, makes them the current selection. Returns false (and says why) otherwise.</summary>
@@ -306,6 +410,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(HasDetectedLiveries));
+        OnPropertyChanged(nameof(ShowOfficialLiveries));
         SelectedLivery = DetectedLiveries[0];
         return true;
     }
@@ -415,7 +520,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
             StatusMessage = $"Package created at: {packageFolder}\nOpen MSFS again so it rescans the Community folder.";
             var activityNote = Activity is null ? string.Empty : $", activity='{Activity.ActivityKey}'";
             _log.Info($"Livery applied: aircraft='{Aircraft.Title}' ({Aircraft.SimObjectName}){activityNote}, " +
-                      $"livery='{SelectedLivery.BaseFolderName}', useDr={UseDynamicRegistration}, package='{packageFolder}'.");
+                      $"livery='{SelectedLivery.BaseFolderName}', official={IsOfficialSource}, useDr={UseDynamicRegistration}, package='{packageFolder}'.");
             foreach (var note in applyResult.Notes)
             {
                 _log.Info($"  -> {note}");
@@ -473,7 +578,8 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
     private ApplyLiveryRequest BuildRequest()
     {
         var activitySegment = Activity is null ? string.Empty : $"-{Activity.ActivityKey}";
-        var packageName = $"career-livery-{Aircraft.SimObjectName}{activitySegment}-{SelectedLivery!.BaseFolderName}".Replace(' ', '-');
+        var officialSegment = IsOfficialSource ? "-official" : string.Empty;
+        var packageName = $"career-livery-{Aircraft.SimObjectName}{activitySegment}{officialSegment}-{SelectedLivery!.BaseFolderName}".Replace(' ', '-');
 
         return new ApplyLiveryRequest
         {
