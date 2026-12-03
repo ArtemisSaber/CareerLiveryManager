@@ -404,12 +404,15 @@ public sealed class DiagnosticReportBuilderTests : IDisposable
     {
         BuildWorld();
 
-        var summary = _builder.BuildSummary(Request());
+        // The test folders live in the real temp folder. On Windows that's under C:\Users\<you>\, which
+        // the Users rule rewrites; elsewhere (/tmp) it holds no user name, so the profile is pointed at
+        // the test folder itself and the profile rule has to catch it instead.
+        var summary = _builder.BuildSummary(Request(userProfile: _tree.Root));
 
         Assert.Contains("App version: v9.9.9", summary);
         Assert.Contains("Packages installed by this app: 1", summary);
-        // The test folders live under the real user's temp folder, so their path must come out redacted.
         Assert.DoesNotContain($@"\Users\{Environment.UserName}\", summary, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(@"\Users\<redacted>\", summary);
+        Assert.DoesNotContain(_tree.Root, summary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(OperatingSystem.IsWindows() ? @"\Users\<redacted>\" : "<UserProfile>", summary);
     }
 }

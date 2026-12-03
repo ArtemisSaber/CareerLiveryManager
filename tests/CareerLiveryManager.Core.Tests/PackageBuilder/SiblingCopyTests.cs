@@ -133,7 +133,7 @@ public sealed class SiblingCopyTests
 
         var textureCfg = Path.Combine(s.DestVendor(), "cargo_freelance_01", "texture", "texture.cfg");
         var fallback = new LiveryCfgEditor().ReadFallback1(textureCfg)!;
-        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, fallback));
+        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, TestTree.Native(fallback)));
         Assert.True(Directory.Exists(resolved), $"fallback.1 resolves to a missing folder: {resolved}");
     }
 

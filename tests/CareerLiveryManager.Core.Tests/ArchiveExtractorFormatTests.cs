@@ -41,7 +41,7 @@ public sealed class ArchiveExtractorFormatTests : IDisposable
     {
         var folder = Extractor().Extract(Download(fixture));
 
-        var livery = Path.Combine(folder, "Pack", LiveryRelative);
+        var livery = Path.Combine(folder, "Pack", TestTree.Native(LiveryRelative));
         Assert.Equal("paint-bytes", File.ReadAllText(Path.Combine(livery, "texture", "body_albd.png.ktx2")));
         Assert.Equal("thumb", File.ReadAllText(Path.Combine(livery, "thumbnail", "thumbnail.png")));
         Assert.StartsWith("[fltsim]", File.ReadAllText(Path.Combine(livery, "texture", "texture.cfg")));

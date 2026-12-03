@@ -63,7 +63,7 @@ public sealed class ActivityRecipeTests : IDisposable
         var fallback = _cfg.ReadFallback1(textureCfg);
 
         Assert.Equal(@"..\_fallback_base\texture", fallback);
-        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, fallback!));
+        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, TestTree.Native(fallback!)));
         Assert.Equal(Path.Combine(winning, "_fallback_base", "texture"), resolved);
         Assert.True(Directory.Exists(resolved));
     }

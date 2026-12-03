@@ -122,8 +122,8 @@ public sealed class InstalledPackagesManager
         // Fallback (older packages, or the "!"-prefixed single-livery recipe): prefer a thumbnail
         // that belongs to the "!"-prefixed winning livery folder, since a DR setup also keeps an
         // un-prefixed base folder around.
-        var all = Directory.EnumerateFiles(packageFolder, "thumbnail*.png", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(packageFolder, "thumbnail*.jpg", SearchOption.AllDirectories))
+        var all = Directory.EnumerateFiles(packageFolder, "thumbnail*.png", MsfsFiles.AllDirectories)
+            .Concat(Directory.EnumerateFiles(packageFolder, "thumbnail*.jpg", MsfsFiles.AllDirectories))
             .ToList();
 
         return all.FirstOrDefault(f => f.Contains($"{Path.DirectorySeparatorChar}!", StringComparison.Ordinal))

@@ -78,7 +78,7 @@ public sealed class SetupValidatorTests : IDisposable
     {
         var (_, official, community) = Install();
 
-        var issues = _validator.Validate($"  \"{official}\\\"  ", community + "\\");
+        var issues = _validator.Validate($"  \"{official}{Path.DirectorySeparatorChar}\"  ", community + Path.DirectorySeparatorChar);
 
         Assert.Empty(issues);
     }

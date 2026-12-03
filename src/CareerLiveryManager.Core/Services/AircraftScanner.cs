@@ -147,8 +147,8 @@ public sealed class AircraftScanner
             return null;
         }
 
-        return Directory.EnumerateFiles(contentInfoDir, "*.jpg", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(contentInfoDir, "*.png", SearchOption.AllDirectories))
+        return Directory.EnumerateFiles(contentInfoDir, "*.jpg", MsfsFiles.AllDirectories)
+            .Concat(Directory.EnumerateFiles(contentInfoDir, "*.png", MsfsFiles.AllDirectories))
             .FirstOrDefault();
     }
 

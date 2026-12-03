@@ -53,7 +53,7 @@ public sealed class NonActivityRecipeTests : IDisposable
 
         Assert.Equal(@"..\..\C700_N282N\texture", fallback);
 
-        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, fallback!));
+        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(textureCfg)!, TestTree.Native(fallback!)));
         Assert.Equal(Path.Combine(vendor, "C700_N282N", "texture"), resolved);
         Assert.True(Directory.Exists(resolved));
     }

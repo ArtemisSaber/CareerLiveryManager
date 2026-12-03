@@ -176,7 +176,7 @@ public sealed class PackageBuilder
                 CopyDirectoryRecursive(request.Source.DrFolderPath!, winningDest);
                 winningSourcePath = request.Source.DrFolderPath!;
 
-                var textureCfgPath = Directory.EnumerateFiles(winningDest, "texture.cfg", SearchOption.AllDirectories)
+                var textureCfgPath = Directory.EnumerateFiles(winningDest, "texture.cfg", MsfsFiles.AllDirectories)
                     .FirstOrDefault(f => !f.Contains(FallbackBaseFolderName, StringComparison.OrdinalIgnoreCase));
                 if (textureCfgPath is not null)
                 {
@@ -261,7 +261,7 @@ public sealed class PackageBuilder
             foreach (var copy in copies)
             {
                 var dest = Path.Combine(vendorDestDir, copy.DestName);
-                foreach (var textureCfg in Directory.EnumerateFiles(dest, "texture.cfg", SearchOption.AllDirectories))
+                foreach (var textureCfg in Directory.EnumerateFiles(dest, "texture.cfg", MsfsFiles.AllDirectories))
                 {
                     _cfgEditor.RenameFallbackFolders(textureCfg, renames);
                 }
@@ -294,7 +294,7 @@ public sealed class PackageBuilder
                 AddCareerPriorityTags(request.Aircraft.SimObjectName, drCfgPath, notes);
             }
 
-            var textureCfgPath = Directory.EnumerateFiles(drDest, "texture.cfg", SearchOption.AllDirectories).FirstOrDefault();
+            var textureCfgPath = Directory.EnumerateFiles(drDest, "texture.cfg", MsfsFiles.AllDirectories).FirstOrDefault();
             if (textureCfgPath is not null)
             {
                 _cfgEditor.FixDrFallback(textureCfgPath, $@"..\..\{request.Source.BaseFolderName}\texture");
@@ -342,7 +342,7 @@ public sealed class PackageBuilder
     {
         // Ignore any nested "_fallback_base" (see the DR branch above) - we only care about the
         // winning folder's own texture.cfg here, not the base fallback's.
-        var textureCfgPath = Directory.EnumerateFiles(winningDestFolder, "texture.cfg", SearchOption.AllDirectories)
+        var textureCfgPath = Directory.EnumerateFiles(winningDestFolder, "texture.cfg", MsfsFiles.AllDirectories)
             .FirstOrDefault(f => !f.Contains(FallbackBaseFolderName, StringComparison.OrdinalIgnoreCase));
         if (textureCfgPath is null)
         {
@@ -418,7 +418,7 @@ public sealed class PackageBuilder
             return;
         }
 
-        foreach (var officialPartDir in Directory.EnumerateDirectories(officialActivityFolder, "model.*"))
+        foreach (var officialPartDir in Directory.EnumerateDirectories(officialActivityFolder, "model.*", MsfsFiles.TopDirectory))
         {
             var partName = Path.GetFileName(officialPartDir);
             var destPartDir = Path.Combine(winningDest, partName);
@@ -459,7 +459,7 @@ public sealed class PackageBuilder
             // no-op for them - not a concern, since neither has been seen to define these materials.
             if (string.Equals(partName, "model.airframe", StringComparison.OrdinalIgnoreCase))
             {
-                foreach (var gltfFile in Directory.EnumerateFiles(destPartDir, "*.gltf"))
+                foreach (var gltfFile in Directory.EnumerateFiles(destPartDir, "*.gltf", MsfsFiles.TopDirectory))
                 {
                     var patched = MakeNamedMaterialsInvisible(File.ReadAllBytes(gltfFile), airframeDecalMaterialsToHide);
                     File.WriteAllBytes(gltfFile, patched);
@@ -578,7 +578,7 @@ public sealed class PackageBuilder
     /// </summary>
     private static void SynthesizeClosestLod(string destPartDir)
     {
-        var lowest = Directory.EnumerateFiles(destPartDir, "*.gltf")
+        var lowest = Directory.EnumerateFiles(destPartDir, "*.gltf", MsfsFiles.TopDirectory)
             .Select(f => (Path: f, Match: LodFileNamePattern.Match(Path.GetFileName(f))))
             .Where(x => x.Match.Success)
             .Select(x => (x.Path, Num: int.Parse(x.Match.Groups["num"].Value), x.Match))
@@ -862,7 +862,7 @@ public sealed class PackageBuilder
         }
 
         var wantsJsonSidecar = fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-        return Directory.EnumerateFiles(neutralTextureDir, "*_albd.*.ktx2*")
+        return Directory.EnumerateFiles(neutralTextureDir, "*_albd.*.ktx2*", MsfsFiles.TopDirectory)
             .FirstOrDefault(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) == wantsJsonSidecar);
     }
 
@@ -876,7 +876,7 @@ public sealed class PackageBuilder
             return true; // no references to check - nothing to contradict, leave the folder alone
         }
 
-        return modelFiles.All(mf => File.Exists(Path.GetFullPath(Path.Combine(partDir, mf))));
+        return modelFiles.All(mf => File.Exists(Path.GetFullPath(Path.Combine(partDir, MsfsFiles.ToNativeSeparators(mf)))));
     }
 
     /// <summary>
@@ -893,14 +893,14 @@ public sealed class PackageBuilder
     {
         var siblingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var textureCfgPath = Directory.EnumerateFiles(winningDest, "texture.cfg", SearchOption.AllDirectories)
+        var textureCfgPath = Directory.EnumerateFiles(winningDest, "texture.cfg", MsfsFiles.AllDirectories)
             .FirstOrDefault(f => !f.Contains(FallbackBaseFolderName, StringComparison.OrdinalIgnoreCase));
         if (textureCfgPath is not null)
         {
             CollectSameVendorSibling(new LiveryCfgEditor().ReadFallback1(textureCfgPath), siblingNames);
         }
 
-        foreach (var xmlPath in Directory.EnumerateFiles(winningDest, "livery.xml", SearchOption.AllDirectories))
+        foreach (var xmlPath in Directory.EnumerateFiles(winningDest, "livery.xml", MsfsFiles.AllDirectories))
         {
             foreach (var modelFile in ExtractModelFileReferences(xmlPath))
             {
@@ -1246,8 +1246,7 @@ public sealed class PackageBuilder
 
     private static string SanitizePackageName(string name)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = name.Select(c => invalid.Contains(c) ? '-' : c).ToArray();
+        var chars = name.Select(c => MsfsFiles.InvalidFileNameChars.Contains(c) ? '-' : c).ToArray();
         return new string(chars);
     }
 }

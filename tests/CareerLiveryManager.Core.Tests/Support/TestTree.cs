@@ -23,6 +23,14 @@ internal sealed class TestTree : IDisposable
 
     public string At(params string[] parts) => Path.Combine(new[] { Root }.Concat(parts).ToArray());
 
+    /// <summary>
+    /// A relative path written the Windows way (<c>model.airframe\livery.xml</c>, or a texture.cfg
+    /// fallback such as <c>..\..\Base	exture</c>) turned into one this OS can use, so the same
+    /// tests run on Windows and Linux. On Windows it's returned unchanged.
+    /// </summary>
+    public static string Native(string windowsRelativePath) =>
+        windowsRelativePath.Replace('\\', Path.DirectorySeparatorChar);
+
     public string Write(string absolutePath, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);

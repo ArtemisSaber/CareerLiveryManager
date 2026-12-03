@@ -25,7 +25,7 @@ public sealed class LiverySourceInspector
     /// </summary>
     public IReadOnlyList<LiverySourceInfo> Inspect(string folderPath)
     {
-        var cfgFiles = Directory.EnumerateFiles(folderPath, "livery.cfg", SearchOption.AllDirectories).ToList();
+        var cfgFiles = Directory.EnumerateFiles(folderPath, "livery.cfg", MsfsFiles.AllDirectories).ToList();
         var liveryFolders = cfgFiles.Select(f => Path.GetDirectoryName(f)!).Distinct().ToList();
 
         var drFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -159,7 +159,7 @@ public sealed class LiverySourceInspector
 
         foreach (var folder in folders)
         {
-            foreach (var textureCfg in Directory.EnumerateFiles(folder!, "texture.cfg", SearchOption.AllDirectories))
+            foreach (var textureCfg in Directory.EnumerateFiles(folder!, "texture.cfg", MsfsFiles.AllDirectories))
             {
                 foreach (var fallback in cfg.ReadAllFallbacks(textureCfg))
                 {
@@ -203,7 +203,7 @@ public sealed class LiverySourceInspector
             return new LiverySourceProblem(LiverySourceProblemKind.FolderMissing, "That folder doesn't exist (anymore). Choose it again.");
         }
 
-        var everything = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var everything = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
 
         if (Directory.EnumerateFiles(path, "aircraft.cfg", everything).Any())
         {
@@ -262,8 +262,8 @@ public sealed class LiverySourceInspector
 
     private static string? FindThumbnail(string liveryFolderPath)
     {
-        return Directory.EnumerateFiles(liveryFolderPath, "thumbnail*.png", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(liveryFolderPath, "thumbnail*.jpg", SearchOption.AllDirectories))
+        return Directory.EnumerateFiles(liveryFolderPath, "thumbnail*.png", MsfsFiles.AllDirectories)
+            .Concat(Directory.EnumerateFiles(liveryFolderPath, "thumbnail*.jpg", MsfsFiles.AllDirectories))
             .OrderBy(f => f.Length) // prefer the shortest match, usually "thumbnail.png" over "thumbnail_small.png"
             .FirstOrDefault();
     }

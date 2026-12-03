@@ -43,7 +43,9 @@ internal sealed class ApplyScenario : IDisposable
 
     // ---- Official content ------------------------------------------------------------------
 
-    public string OfficialPath(string slot, string relative) => Path.Combine(VendorPath, slot, relative);
+    /// <summary><paramref name="relative"/> is written the Windows way (<c>texture\texture.cfg</c>), like
+    /// every relative path in these tests; see <see cref="TestTree.Native"/>.</summary>
+    public string OfficialPath(string slot, string relative) => Path.Combine(VendorPath, slot, TestTree.Native(relative));
 
     public void AddOfficialFile(string slot, string relative, string content) => Tree.Write(OfficialPath(slot, relative), content);
 
@@ -115,7 +117,7 @@ internal sealed class ApplyScenario : IDisposable
     }
 
     public string AddSourceFile(string folderName, string relative, string content) =>
-        Tree.Write(Path.Combine(SourceVendorDir, folderName, relative), content);
+        Tree.Write(Path.Combine(SourceVendorDir, folderName, TestTree.Native(relative)), content);
 
     /// <summary>A same-vendor sibling folder with no livery.cfg of its own (the "_common" shape).</summary>
     public void AddSourceSiblingFolder(string name)
