@@ -347,8 +347,13 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         string staged;
         try
         {
-            staged = await Task.Run(() => _officialLiveryProvider.Stage(livery, Aircraft, _archiveExtractor.WorkspaceRoot));
+            var stageNotes = new List<string>();
+            staged = await Task.Run(() => _officialLiveryProvider.Stage(livery, Aircraft, _archiveExtractor.WorkspaceRoot, stageNotes));
             _log.Info($"Prepared official livery '{livery.FolderPath}' in '{staged}'.");
+            foreach (var note in stageNotes)
+            {
+                _log.Info($"Official livery note: {note}");
+            }
         }
         catch (Exception ex)
         {

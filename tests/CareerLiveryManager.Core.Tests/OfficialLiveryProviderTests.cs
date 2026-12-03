@@ -114,6 +114,291 @@ public sealed class OfficialLiveryProviderTests : IDisposable
         Assert.Equal("Real official name", _cfg.ReadLiveryName(Path.Combine(LiveryIn(staged, "01"), "livery.cfg")));
     }
 
+    // ---- the compiled livery.cfg / texture.cfg, laid out like the Citation X's own liveries ----------
+
+    private const string OfficialLiveryCfg =
+        "[Version]\r\nmajor = 1\r\nminor = 0\r\n\r\n" +
+        "[Panel_DynamicParameters]\r\nparam.0 = \"exterior_registration_number_color,black\"\r\n\r\n" +
+        "[GENERAL]\r\nName = Livery 6\r\n\r\n" +
+        "[Selection]\r\nrequired_tags = \"standard\"\r\n";
+
+    private const string SiblingTextureCfg = "[fltsim]\r\nfallback.1=..\\..\\livery06\\texture.fuselage\r\nfallback.2=..\\..\\..\\..\\common\\texture\r\n";
+
+    private static string Compiled(params string[] relative) =>
+        string.Join('\\', new[] { "simobjects", "airplanes", SimObject }.Concat(relative));
+
+    private static string CompiledLivery(string folder, params string[] relative) =>
+        Compiled(new[] { "liveries", ApplyScenario.VendorName, folder }.Concat(relative).ToArray());
+
+    private void WriteArchive(params (string Path, string Content)[] files) =>
+        _s.Tree.WriteBytes(Path.Combine(_s.OfficialPackage, "minimal.fsarchive"), FsArchiveWriter.Build(files));
+
+    /// <summary>livery06 holds only a stripe colour (the base paint lives in the aircraft's common
+    /// textures) and has no texture.cfg, compiled or loose; livery06w is its winglets twin, nothing on
+    /// disk but thumbnails, its paint borrowed from livery06 through a compiled texture.cfg.</summary>
+    private void AddCitationStyleLiveries()
+    {
+        _s.Tree.Write(Official("livery06", "texture.fuselage", "livery_stripes_color_1_albd.png.ktx2"), "blue");
+        _s.Tree.Write(Official("livery06", "thumbnail", "thumbnail.png"), "t");
+        _s.Tree.Write(Official("livery06w", "thumbnail", "thumbnail.png"), "t");
+        WriteArchive(
+            (CompiledLivery("livery06", "livery.cfg"), OfficialLiveryCfg),
+            (CompiledLivery("livery06w", "livery.cfg"), OfficialLiveryCfg.Replace("standard", "winglets")),
+            (CompiledLivery("livery06w", "texture.fuselage", "texture.cfg"), SiblingTextureCfg),
+            (Compiled("attachments", "asobo", "function_exterior", "texture", "texture.cfg"), "[fltsim]\r\nfallback.1=..\\..\\..\\..\\attachment_chain\\texture\r\n"));
+    }
+
+    private string StageOfficial(string folder) =>
+        LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == folder), _s.Aircraft, Workspace), folder);
+
+    [Fact]
+    public void Stage_UsesTheOfficialLiveryCfgFromTheArchive_WithoutItsSelection()
+    {
+        AddCitationStyleLiveries();
+
+        var cfg = Path.Combine(StageOfficial("livery06"), "livery.cfg");
+
+        Assert.Equal("Livery 6", _cfg.ReadLiveryName(cfg));
+        Assert.Null(_cfg.ReadRequiredTags(cfg));
+        Assert.DoesNotContain("[Selection]", File.ReadAllText(cfg));
+        Assert.Contains("param.0 = \"exterior_registration_number_color,black\"", File.ReadAllText(cfg));
+    }
+
+    [Fact]
+    public void Stage_ATextureFolderWithNoTextureCfg_GetsTheFallbackTheOtherLiveriesUseForTheBasePaint()
+    {
+        AddCitationStyleLiveries();
+
+        var textureCfg = Path.Combine(StageOfficial("livery06"), "texture.fuselage", "texture.cfg");
+
+        // Only the way out to the SimObject's own textures is borrowed - not livery06w's pointer at livery06.
+        Assert.Equal(new[] { @"..\..\..\..\common\texture" }, _cfg.ReadAllFallbacks(textureCfg));
+        Assert.Equal("blue", File.ReadAllText(Path.Combine(StageOfficial("livery06"), "texture.fuselage", "livery_stripes_color_1_albd.png.ktx2")));
+    }
+
+    [Fact]
+    public void Stage_ATextureCfgTheArchiveHasForThatFolder_IsUsedAsIs()
+    {
+        AddOfficialLivery("01");
+        const string official = "[fltsim]\r\nfallback.1=..\\..\\_shared\\texture\r\nfallback.2=..\\..\\..\\..\\common\\texture\r\n";
+        WriteArchive((CompiledLivery("01", "texture", "texture.cfg"), official));
+
+        Assert.Equal(official, File.ReadAllText(Path.Combine(StageOfficial("01"), "texture", "texture.cfg")));
+    }
+
+    [Fact]
+    public void Stage_WithNoOtherLiveryToCopy_TheAttachmentsFallbackIsUsed()
+    {
+        AddOfficialLivery("01");
+        WriteArchive((Compiled("attachments", "asobo", "function_exterior", "texture", "texture.cfg"), "[fltsim]\r\nfallback.1=..\\..\\..\\..\\attachment_chain\\texture\r\n"));
+
+        Assert.Equal(new[] { @"..\..\..\..\attachment_chain\texture" }, _cfg.ReadAllFallbacks(Path.Combine(StageOfficial("01"), "texture", "texture.cfg")));
+    }
+
+    [Fact]
+    public void Stage_WithoutAnArchive_FallsBackToTheSimObjectsCommonTextureFolder()
+    {
+        AddOfficialLivery("01");
+        _s.Tree.Write(Path.Combine(_s.OfficialPackage, "simobjects", "airplanes", SimObject, "common", "texture", "base_albd.png.ktx2"), "base");
+
+        Assert.Equal(new[] { @"..\..\..\..\common\texture" }, _cfg.ReadAllFallbacks(Path.Combine(StageOfficial("01"), "texture", "texture.cfg")));
+    }
+
+    [Fact]
+    public void Stage_WithNothingToGoOn_WritesNoTextureCfg()
+    {
+        AddOfficialLivery("01");
+
+        Assert.False(File.Exists(Path.Combine(StageOfficial("01"), "texture", "texture.cfg")));
+    }
+
+    [Fact]
+    public void Apply_CitationStyleOfficialLivery_TheWinnerKeepsItsWayToTheBasePaint()
+    {
+        AddCitationStyleLiveries();
+        var staged = _provider.Stage(_provider.List(_s.Aircraft).Single(), _s.Aircraft, Workspace);
+
+        new PackageBuilder().Apply(new()
+        {
+            Aircraft = _s.Aircraft,
+            Source = new LiverySourceInspector().Inspect(staged).Single(),
+            PackageName = "career-livery-official-livery06",
+        }, _s.Community);
+
+        var winner = Path.Combine(_s.DestVendor("career-livery-official-livery06"), "!livery06");
+        Assert.Equal(new[] { @"..\..\..\..\common\texture" }, _cfg.ReadAllFallbacks(Path.Combine(winner, "texture.fuselage", "texture.cfg")));
+        Assert.Equal("!livery06", _cfg.ReadLiveryName(Path.Combine(winner, "livery.cfg")));
+        Assert.Null(_cfg.ReadRequiredTags(Path.Combine(winner, "livery.cfg")));
+        Assert.Contains("liveries/asobo/!livery06/texture.fuselage/texture.cfg",
+            File.ReadAllText(Path.Combine(_s.PackageFolder("career-livery-official-livery06"), "layout.json")));
+    }
+
+    // ---- liveries that recolour another livery's 3D model (Citation X 04/06/07) ---------------------
+
+    /// <summary>A livery with its own stripe model, and its colour files.</summary>
+    private void AddModelLivery(string folder, string modelName, params (string File, string Content)[] colours)
+    {
+        _s.Tree.WriteFsc(Official(folder, "model.fuselage", modelName + ".gltf.fsc"), Gltf.Make(Gltf.Material("stripes_" + folder)));
+        _s.Tree.WriteFsc(Official(folder, "model.fuselage", modelName + ".bin.fsc"), new byte[] { 5, 5, 5 });
+        foreach (var (file, content) in colours)
+        {
+            _s.Tree.Write(Official(folder, "texture.fuselage", file), content);
+        }
+    }
+
+    /// <summary>A livery that only recolours: colour files, a thumbnail, no model.</summary>
+    private void AddRecolour(string folder, params (string File, string Content)[] colours)
+    {
+        foreach (var (file, content) in colours)
+        {
+            _s.Tree.Write(Official(folder, "texture.fuselage", file), content);
+        }
+
+        _s.Tree.Write(Official(folder, "thumbnail", "thumbnail.png"), "t");
+    }
+
+    [Fact]
+    public void Stage_ALiveryWithNoModel_GetsTheModelOfTheLiverySharingItsColours()
+    {
+        AddModelLivery("livery01", "livery_1", ("stripes_1_albd.png.ktx2", "white"), ("stripes_2_albd.png.ktx2", "gold"));
+        AddModelLivery("livery05", "livery_5", ("stripes_1_albd.png.ktx2", "beige"), ("stripes_2_albd.png.ktx2", "black"), ("stripes_3_albd.png.ktx2", "grey"));
+        AddRecolour("livery06", ("stripes_1_albd.png.ktx2", "blue"), ("stripes_2_albd.png.ktx2", "black"));
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery06"), _s.Aircraft, Workspace, notes), "livery06");
+
+        Assert.Equal(Gltf.Make(Gltf.Material("stripes_livery05")), File.ReadAllText(Path.Combine(dest, "model.fuselage", "livery_5.gltf")));
+        Assert.Equal(new byte[] { 5, 5, 5 }, File.ReadAllBytes(Path.Combine(dest, "model.fuselage", "livery_5.bin")));
+        Assert.Empty(Directory.EnumerateFiles(dest, "*.fsc", SearchOption.AllDirectories));
+        // Only the model is borrowed: the colours stay livery06's, and livery05's own aren't brought in.
+        Assert.Equal("blue", File.ReadAllText(Path.Combine(dest, "texture.fuselage", "stripes_1_albd.png.ktx2")));
+        Assert.False(File.Exists(Path.Combine(dest, "texture.fuselage", "stripes_3_albd.png.ktx2")));
+        Assert.Contains(notes, n => n.Contains("livery05") && n.Contains("livery06"));
+    }
+
+    [Fact]
+    public void Stage_ALiveryWithNoModel_WhenTwoLiveriesMatchEqually_GetsNoModel_AndSaysSo()
+    {
+        AddModelLivery("livery01", "livery_1", ("stripes_1_albd.png.ktx2", "blue"));
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        AddRecolour("livery06", ("stripes_1_albd.png.ktx2", "blue"), ("stripes_2_albd.png.ktx2", "black"));
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery06"), _s.Aircraft, Workspace, notes), "livery06");
+
+        Assert.False(Directory.Exists(Path.Combine(dest, "model.fuselage")));
+        Assert.Contains(notes, n => n.Contains("unclear"));
+    }
+
+    [Fact]
+    public void Stage_ALiveryWithItsOwnModel_BorrowsNothing()
+    {
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        AddModelLivery("livery01", "livery_1", ("stripes_2_albd.png.ktx2", "black"));
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery01"), _s.Aircraft, Workspace, notes), "livery01");
+
+        Assert.Equal(new[] { "livery.xml", "livery_1.bin", "livery_1.gltf" }, Directory.EnumerateFiles(Path.Combine(dest, "model.fuselage")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        Assert.Empty(notes);
+    }
+
+    // ---- livery.xml: the game ignores a model folder whose glTF isn't "_LOD<n>" named without one ----
+
+    /// <summary>One of the aircraft's own models, as its loose LOD files under attachments.</summary>
+    private void AddAircraftModelLods(string attachment, string name, int lods)
+    {
+        for (var lod = 0; lod < lods; lod++)
+        {
+            _s.Tree.WriteFsc(
+                Path.Combine(_s.OfficialPackage, "simobjects", "airplanes", SimObject, "attachments", "asobo", attachment, "model", $"{name}_lod{lod:00}.gltf.fsc"),
+                Gltf.Make(Gltf.Material("base")));
+        }
+    }
+
+    private static string[] LodModelFiles(string liveryXml) =>
+        System.Xml.Linq.XDocument.Parse(liveryXml).Descendants("LOD").Select(l => l.Attribute("ModelFile")!.Value).ToArray();
+
+    [Fact]
+    public void Stage_AModelNotNamedByLod_GetsALiveryXml_UsingItForEveryLodOfTheAircraft()
+    {
+        AddAircraftModelLods("part_exterior_airframe", "exterior", 6);
+        AddAircraftModelLods("part_interior_cockpit", "interior", 4);
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        AddRecolour("livery06", ("stripes_2_albd.png.ktx2", "black"));
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery06"), _s.Aircraft, Workspace), "livery06");
+
+        var xml = File.ReadAllText(Path.Combine(dest, "model.fuselage", "livery.xml"));
+        Assert.Equal(Enumerable.Repeat("livery_5.gltf", 6), LodModelFiles(xml));
+        Assert.Equal("ModelInfo", System.Xml.Linq.XDocument.Parse(xml).Root!.Name.LocalName);
+    }
+
+    [Fact]
+    public void Stage_WithNoAircraftModelsToCount_TheLiveryXmlHasOneLod()
+    {
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery05"), _s.Aircraft, Workspace), "livery05");
+
+        Assert.Equal(new[] { "livery_5.gltf" }, LodModelFiles(File.ReadAllText(Path.Combine(dest, "model.fuselage", "livery.xml"))));
+    }
+
+    [Fact]
+    public void Stage_ModelsNamedByLod_GetNoLiveryXml()
+    {
+        AddOfficialLivery("01");
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(), _s.Aircraft, Workspace), "01");
+
+        Assert.False(File.Exists(Path.Combine(dest, "model.airframe", "livery.xml")));
+    }
+
+    [Fact]
+    public void Stage_AFolderWithSeveralUnnamedModels_GetsNoLiveryXml_AndSaysSo()
+    {
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        _s.Tree.WriteFsc(Official("livery05", "model.fuselage", "extra.gltf.fsc"), Gltf.Make(Gltf.Material("extra")));
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery05"), _s.Aircraft, Workspace, notes), "livery05");
+
+        Assert.False(File.Exists(Path.Combine(dest, "model.fuselage", "livery.xml")));
+        Assert.Contains(notes, n => n.Contains("model.fuselage") && n.Contains("2 models"));
+    }
+
+    [Fact]
+    public void BuildLiveryXml_EscapesTheFileName_AndEndsAtMinSizeZero()
+    {
+        var doc = System.Xml.Linq.XDocument.Parse(OfficialLiveryProvider.BuildLiveryXml("a&b\"c.gltf", 3));
+
+        var lods = doc.Descendants("LOD").ToList();
+        Assert.All(lods, l => Assert.Equal("a&b\"c.gltf", l.Attribute("ModelFile")!.Value));
+        Assert.Equal(new[] { "100", "50", "0" }, lods.Select(l => l.Attribute("minSize")!.Value));
+    }
+
+    [Fact]
+    public void Apply_ARecolourLivery_TheWinnerCarriesTheBorrowedModel()
+    {
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        AddRecolour("livery06", ("stripes_1_albd.png.ktx2", "blue"), ("stripes_2_albd.png.ktx2", "black"));
+        var staged = _provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery06"), _s.Aircraft, Workspace);
+
+        new PackageBuilder().Apply(new()
+        {
+            Aircraft = _s.Aircraft,
+            Source = new LiverySourceInspector().Inspect(staged).Single(),
+            PackageName = "career-livery-official-livery06",
+        }, _s.Community);
+
+        var winner = Path.Combine(_s.DestVendor("career-livery-official-livery06"), "!livery06");
+        Assert.True(File.Exists(Path.Combine(winner, "model.fuselage", "livery_5.gltf")));
+        Assert.Equal(new[] { "livery_5.gltf" }, LodModelFiles(File.ReadAllText(Path.Combine(winner, "model.fuselage", "livery.xml"))));
+        Assert.Equal("blue", File.ReadAllText(Path.Combine(winner, "texture.fuselage", "stripes_1_albd.png.ktx2")));
+        Assert.Contains("liveries/asobo/!livery06/model.fuselage/livery_5.gltf",
+            File.ReadAllText(Path.Combine(_s.PackageFolder("career-livery-official-livery06"), "layout.json")));
+    }
+
     [Fact]
     public void Staged_IsFoundByTheInspector_AsALiveryForThisAircraft()
     {

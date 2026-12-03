@@ -3,7 +3,7 @@
 This file always lists every release, newest first, with a link to that version's full notes in [`docs/changelog/`](docs/changelog). Bookmark this page - it's the one link that always shows the current state.
 
 ## Unreleased
-- Added: pick one of the aircraft's own official liveries on the Apply screen instead of dropping a download. It's copied into the Career package like any other livery (model parts decompressed, a `livery.cfg` written, since the game ships the original compiled) - not yet confirmed in-game.
+- Added: pick one of the aircraft's own official liveries on the Apply screen instead of dropping a download. It's copied into the Career package like any other livery: model parts decompressed, and the `livery.cfg`/`texture.cfg` the game ships compiled read back out of the aircraft's `.fsarchive`. A texture folder with no `texture.cfg` gets one pointing at the aircraft's base textures, and a livery that only recolours another livery's 3D paint model (Citation X liveries 04, 06 and 07) gets a copy of that model, plus the `livery.xml` the game needs before it will use a model not named `_LOD<n>.gltf`; without these, the plane rendered all white in-game.
 - Fixed: a thumbnail shown from a temporary folder could keep that folder from being deleted.
 
 ## [v1.3.5](docs/changelog/v1.3.5.md)

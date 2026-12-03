@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
 using CareerLiveryManager.Core.Models;
 
 namespace CareerLiveryManager.Core.Services;
@@ -12,11 +14,19 @@ namespace CareerLiveryManager.Core.Services;
 /// thumbnail and zlib-compressed model parts (".gltf.fsc"/".bin.fsc"), and the livery merge only
 /// reads loose .gltf/.bin - see CAREER_LIVERY_RESEARCH.md sections 1, 3 and 22.
 /// <see cref="Stage"/> copies one into a scratch folder laid out like a downloaded livery
-/// (SimObjects\Airplanes\&lt;aircraft&gt;\liveries\&lt;vendor&gt;\&lt;name&gt;, with a livery.cfg),
-/// so the preview, PackageBuilder and the activity slots handle it exactly like any other livery.
+/// (SimObjects\Airplanes\&lt;aircraft&gt;\liveries\&lt;vendor&gt;\&lt;name&gt;), with the livery.cfg and
+/// texture.cfg files read back out of the .fsarchive (<see cref="FsArchive"/>), so the preview,
+/// PackageBuilder and the activity slots handle it exactly like any other livery.
+///
+/// The texture.cfg matters most. An official livery often holds only the textures that differ
+/// (the Citation X's hold three 64x64 stripe colours) and gets everything else - the fuselage base
+/// paint, the stripe masks - from the aircraft's own texture folders, without a texture.cfg of its
+/// own: its compiled package resolves that. A copy in a Community package has no such help and
+/// rendered all white in-game, so every texture folder without one gets a texture.cfg whose
+/// fallbacks reach those folders (<see cref="BaseTextureChain"/>).
 /// Official content is only ever read.
 /// </summary>
-public sealed class OfficialLiveryProvider
+public sealed partial class OfficialLiveryProvider
 {
     private static readonly EnumerationOptions CaseInsensitive = new()
     {
@@ -61,9 +71,13 @@ public sealed class OfficialLiveryProvider
     /// out like a downloaded livery, and returns that folder: hand it to
     /// <see cref="LiverySourceInspector.Inspect"/>. Every ".fsc" file is decompressed (".fsc" dropped
     /// from its name); everything else is copied as is. A livery.cfg is written when the folder has
-    /// none, which is always the case for MSFS 2024's own content. Nothing is left behind on failure.
+    /// none, which is always the case for MSFS 2024's own content. A livery that paints with another
+    /// livery's 3D model gets a copy of that model (<see cref="FindModelDonor"/>), and each model
+    /// folder gets the livery.xml the game needs to merge it (<see cref="WriteMissingLiveryXmls"/>).
+    /// What was inferred along the way is added to <paramref name="notes"/>. Nothing is left behind
+    /// on failure.
     /// </summary>
-    public string Stage(OfficialLiveryInfo livery, AircraftInfo aircraft, string workspaceRoot, CancellationToken cancellationToken = default)
+    public string Stage(OfficialLiveryInfo livery, AircraftInfo aircraft, string workspaceRoot, ICollection<string>? notes = null, CancellationToken cancellationToken = default)
     {
         var root = Path.Combine(Path.GetFullPath(workspaceRoot), "official-" + Guid.NewGuid().ToString("N")[..8]);
         var dest = Path.Combine(root, "SimObjects", "Airplanes", aircraft.SimObjectName, "liveries", aircraft.VendorName, livery.FolderName);
@@ -71,26 +85,39 @@ public sealed class OfficialLiveryProvider
         try
         {
             Directory.CreateDirectory(dest);
+            CopyDecompressingFsc(livery.FolderPath, dest, cancellationToken);
 
-            foreach (var file in Directory.EnumerateFiles(livery.FolderPath, "*", SearchOption.AllDirectories))
+            if (!ModelFolders(livery.FolderPath).Any())
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var target = Path.Combine(dest, Path.GetRelativePath(livery.FolderPath, file));
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-
-                if (file.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase) && TryDecompressZlib(file, target[..^".fsc".Length]))
+                var donor = FindModelDonor(livery, aircraft);
+                if (donor is not null)
                 {
-                    continue;
-                }
+                    foreach (var modelFolder in ModelFolders(donor))
+                    {
+                        CopyDecompressingFsc(modelFolder, Path.Combine(dest, Path.GetFileName(modelFolder)), cancellationToken);
+                    }
 
-                File.Copy(file, target, overwrite: true);
+                    notes?.Add($"'{livery.FolderName}' has no 3D paint model of its own; using the one from '{Path.GetFileName(donor)}', the official livery that shares the most of its colour files.");
+                }
+                else if (Directory.EnumerateDirectories(aircraft.VendorPath).Any(d => !PathsEqual(d, livery.FolderPath) && ModelFolders(d).Any()))
+                {
+                    notes?.Add($"'{livery.FolderName}' has no 3D paint model of its own and it's unclear which other livery's it uses, so none was added: in-game it may show without its stripes or decals.");
+                }
             }
+
+            var compiled = CompiledFiles.Load(aircraft.PackageFolder);
+            var liveryRelative = Path.GetRelativePath(aircraft.PackageFolder, livery.FolderPath);
 
             if (!Directory.EnumerateFiles(dest, "livery.cfg", CaseInsensitive).Any())
             {
-                File.WriteAllText(Path.Combine(dest, "livery.cfg"), BuildLiveryCfg(livery.FolderName));
+                var officialCfg = compiled.ReadText(Path.Combine(liveryRelative, "livery.cfg"));
+                File.WriteAllText(
+                    Path.Combine(dest, "livery.cfg"),
+                    officialCfg is null ? BuildLiveryCfg(livery.FolderName) : WithoutSelectionSection(officialCfg));
             }
+
+            WriteMissingTextureCfgs(dest, liveryRelative, aircraft, compiled);
+            WriteMissingLiveryXmls(dest, aircraft, notes);
 
             return root;
         }
@@ -114,6 +141,343 @@ public sealed class OfficialLiveryProvider
         "\r\n" +
         "[GENERAL]\r\n" +
         $"Name = \"{name.Replace("\"", string.Empty)}\"\r\n";
+
+    /// <summary>
+    /// The official livery.cfg minus its [Selection] section. required_tags there ties a livery to
+    /// one version of the aircraft (the Citation X's "standard" or "winglets"), and Career may fly
+    /// either, so the copy applies to every version, like a livery.cfg written from scratch.
+    /// Everything else, e.g. the registration colour in [Panel_DynamicParameters], is kept.
+    /// </summary>
+    internal static string WithoutSelectionSection(string officialLiveryCfg)
+    {
+        var lines = new List<string>
+        {
+            "; Official livery.cfg (compiled into the aircraft's .fsarchive), copied by Career Livery Manager minus its Selection section (required_tags), so it applies to every version of the aircraft.",
+        };
+
+        var inSelection = false;
+        foreach (var line in officialLiveryCfg.Split('\n').Select(l => l.TrimEnd('\r')))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith('['))
+            {
+                inSelection = trimmed.StartsWith("[Selection]", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (!inSelection)
+            {
+                lines.Add(line);
+            }
+        }
+
+        return string.Join("\r\n", lines).TrimEnd() + "\r\n";
+    }
+
+    internal static string BuildTextureCfg(IEnumerable<string> fallbacks) =>
+        "; Written by Career Livery Manager: lets this copy of an official livery find the aircraft's base textures (the official livery gets them from its compiled package).\r\n" +
+        "[fltsim]\r\n" +
+        string.Concat(fallbacks.Select((f, i) => $"fallback.{i + 1}={f}\r\n"));
+
+    /// <summary>
+    /// Gives every texture folder of the staged livery a texture.cfg: the official one when the
+    /// .fsarchive has it (also creating folders that exist only there, like the Citation X's winglets
+    /// liveries, which hold nothing but a texture.cfg pointing at their standard twin), else one built
+    /// from <see cref="BaseTextureChain"/>. A folder that already has one keeps it.
+    /// </summary>
+    private static void WriteMissingTextureCfgs(string dest, string liveryRelative, AircraftInfo aircraft, CompiledFiles compiled)
+    {
+        var liveryPrefix = FsArchive.NormalizePath(liveryRelative) + "/";
+        var compiledFolders = compiled.Paths
+            .Where(p => p.StartsWith(liveryPrefix, StringComparison.Ordinal) && p.EndsWith("/texture.cfg", StringComparison.Ordinal))
+            .Select(p => p[liveryPrefix.Length..^"/texture.cfg".Length])
+            .Where(IsTextureFolderName);
+        var looseFolders = Directory.EnumerateDirectories(dest, "texture*", CaseInsensitive)
+            .Select(d => Path.GetFileName(d)!)
+            .Where(IsTextureFolderName);
+
+        foreach (var folderName in looseFolders.Concat(compiledFolders).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var folder = Directory.EnumerateDirectories(dest, folderName, CaseInsensitive).FirstOrDefault() ?? Path.Combine(dest, folderName);
+            if (Directory.Exists(folder) && Directory.EnumerateFiles(folder, "texture.cfg", CaseInsensitive).Any())
+            {
+                continue;
+            }
+
+            var official = compiled.Read(Path.Combine(liveryRelative, folderName, "texture.cfg"));
+            if (official is not null)
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(Path.Combine(folder, "texture.cfg"), official);
+                continue;
+            }
+
+            var chain = BaseTextureChain(folderName, aircraft, compiled);
+            if (chain.Count > 0)
+            {
+                File.WriteAllText(Path.Combine(folder, "texture.cfg"), BuildTextureCfg(chain));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where a livery texture folder should look for what it doesn't hold. Taken, in this order of
+    /// preference, from the compiled texture.cfg files of the aircraft's other official liveries (same
+    /// folder name first), of its attachments' "texture" folders, or else the SimObject's
+    /// common\texture folder if it exists on disk. Only fallbacks that climb exactly four levels, out of
+    /// the livery to the SimObject folder (the Citation X's "..\..\..\..\common\texture"), are
+    /// borrowed: those resolve the same from any livery, unlike "..\..\&lt;other livery&gt;\texture".
+    /// Empty when there's nothing to go on.
+    /// </summary>
+    private static IReadOnlyList<string> BaseTextureChain(string textureFolderName, AircraftInfo aircraft, CompiledFiles compiled)
+    {
+        var simObjectFolder = Path.GetDirectoryName(Path.GetDirectoryName(aircraft.VendorPath))!;
+        var vendor = Regex.Escape(FsArchive.NormalizePath(Path.GetRelativePath(aircraft.PackageFolder, aircraft.VendorPath)));
+        var simObject = Regex.Escape(FsArchive.NormalizePath(Path.GetRelativePath(aircraft.PackageFolder, simObjectFolder)));
+        var sameFolder = Regex.Escape(textureFolderName.ToLowerInvariant());
+
+        var sources = new[]
+        {
+            new Regex($"^{vendor}/[^/]+/{sameFolder}/texture\\.cfg$"),
+            new Regex($"^{vendor}/[^/]+/texture(\\.[^/]*)?/texture\\.cfg$"),
+            new Regex($"^{simObject}/attachments/[^/]+/[^/]+/texture/texture\\.cfg$"),
+        };
+
+        var paths = compiled.Paths.Order(StringComparer.Ordinal).ToList();
+        foreach (var source in sources)
+        {
+            foreach (var path in paths.Where(p => source.IsMatch(p)))
+            {
+                var chain = FallbacksToTheSimObjectFolder(compiled.ReadText(path));
+                if (chain.Count > 0)
+                {
+                    return chain;
+                }
+            }
+        }
+
+        return Directory.Exists(Path.Combine(simObjectFolder, "common", "texture"))
+            ? new[] { @"..\..\..\..\common\texture" }
+            : Array.Empty<string>();
+    }
+
+    private static List<string> FallbacksToTheSimObjectFolder(string? textureCfg) =>
+        textureCfg is null
+            ? new List<string>()
+            : FallbackLine().Matches(textureCfg)
+                .Select(m => m.Groups["value"].Value.Trim())
+                .Where(v => v.Split('\\', '/').TakeWhile(s => s == "..").Count() == 4)
+                .ToList();
+
+    private static bool IsTextureFolderName(string name) =>
+        string.Equals(name, "texture", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("texture.", StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"^\s*fallback\.\d+\s*=\s*(?<value>.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex FallbackLine();
+
+    /// <summary>The package's .fsarchive files (top level of the package folder), read as one.</summary>
+    private sealed class CompiledFiles
+    {
+        private readonly List<FsArchive> _archives;
+
+        private CompiledFiles(List<FsArchive> archives) => _archives = archives;
+
+        public static CompiledFiles Load(string packageFolder) => new(
+            Directory.Exists(packageFolder)
+                ? Directory.EnumerateFiles(packageFolder, "*.fsarchive", CaseInsensitive)
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .Select(FsArchive.TryOpen)
+                    .OfType<FsArchive>()
+                    .ToList()
+                : new List<FsArchive>());
+
+        public IEnumerable<string> Paths => _archives.SelectMany(a => a.Paths).Distinct();
+
+        public byte[]? Read(string packageRelativePath) =>
+            _archives.Select(a => a.Read(packageRelativePath)).FirstOrDefault(b => b is not null);
+
+        public string? ReadText(string packageRelativePath)
+        {
+            var bytes = Read(packageRelativePath);
+            if (bytes is null)
+            {
+                return null;
+            }
+
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>
+    /// The official livery whose 3D paint model <paramref name="livery"/> uses, when it has none of its
+    /// own. On the Citation X, liveries 04, 06 and 07 only recolour another livery's stripe geometry
+    /// (MSFS loads livery05's model.fuselage/livery_5.gltf for livery06), and copied without it the
+    /// plane rendered plain white. That link sits in the package's encrypted .fsarchive, so it's
+    /// inferred: the sibling with a model.* folder that has the most texture files byte-identical to
+    /// this livery's at the same path (a family of liveries shares its accent colours). Null when the
+    /// livery has a model of its own, no sibling has one, or no single sibling matches best.
+    /// </summary>
+    internal static string? FindModelDonor(OfficialLiveryInfo livery, AircraftInfo aircraft)
+    {
+        if (ModelFolders(livery.FolderPath).Any() || !Directory.Exists(aircraft.VendorPath))
+        {
+            return null;
+        }
+
+        var own = TextureFiles(livery.FolderPath);
+        var ranked = Directory.EnumerateDirectories(aircraft.VendorPath)
+            .Where(d => !PathsEqual(d, livery.FolderPath))
+            .Where(d => !Path.GetFileName(d).StartsWith('_') && !Path.GetFileName(d).StartsWith('!'))
+            .Where(d => ModelFolders(d).Any())
+            .Select(d =>
+            {
+                var theirs = TextureFiles(d);
+                var shared = own.Count(f => theirs.TryGetValue(f.Key, out var other) && SameContent(f.Value, other));
+                return (Folder: d, Shared: shared);
+            })
+            .OrderByDescending(c => c.Shared)
+            .ThenBy(c => c.Folder, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (ranked.Count == 0 || ranked[0].Shared == 0 || (ranked.Count > 1 && ranked[1].Shared == ranked[0].Shared))
+        {
+            return null;
+        }
+
+        return ranked[0].Folder;
+    }
+
+    /// <summary>
+    /// The game merges a livery's model.&lt;part&gt; glTF into the aircraft only when it's named
+    /// "&lt;anything&gt;_LOD&lt;n&gt;.gltf" or a livery.xml beside it lists it (SDK, "Modular SimObject
+    /// Merging"). Official models are named otherwise (the Citation X's "livery_5.gltf") and their
+    /// livery.xml is in the encrypted .fsarchive: copied without one, the game lists the folder,
+    /// loads nothing from it, and the plane shows unpainted. This writes one per model folder that
+    /// needs it, using the folder's only glTF for every LOD the aircraft's own models have.
+    /// </summary>
+    private static void WriteMissingLiveryXmls(string dest, AircraftInfo aircraft, ICollection<string>? notes)
+    {
+        var lodCount = (int?)null;
+        foreach (var modelFolder in ModelFolders(dest))
+        {
+            if (Directory.EnumerateFiles(modelFolder, "livery.xml", CaseInsensitive).Any())
+            {
+                continue;
+            }
+
+            var gltfs = Directory.EnumerateFiles(modelFolder, "*.gltf", CaseInsensitive).ToList();
+            if (gltfs.Count == 0 || gltfs.Any(g => LodFileName().IsMatch(Path.GetFileName(g))))
+            {
+                continue;
+            }
+
+            if (gltfs.Count > 1)
+            {
+                notes?.Add($"'{Path.GetFileName(modelFolder)}' has {gltfs.Count} models and no livery.xml saying how they're used, so none was written: in-game that part may show unpainted.");
+                continue;
+            }
+
+            lodCount ??= AircraftLodCount(aircraft);
+            File.WriteAllText(Path.Combine(modelFolder, "livery.xml"), BuildLiveryXml(Path.GetFileName(gltfs[0]), lodCount.Value));
+        }
+    }
+
+    internal static string BuildLiveryXml(string modelFile, int lodCount)
+    {
+        var xml = new StringBuilder()
+            .Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n")
+            .Append("<!-- Written by Career Livery Manager: the official livery.xml is in the aircraft's encrypted package. -->\r\n")
+            .Append("<ModelInfo version=\"1.1\">\r\n")
+            .Append("\t<LODS>\r\n");
+        for (var lod = 0; lod < lodCount; lod++)
+        {
+            var minSize = lod == lodCount - 1 ? 0 : 100 >> lod;
+            xml.Append($"\t\t<LOD minSize=\"{minSize}\" ModelFile=\"{System.Security.SecurityElement.Escape(modelFile)}\"/>\r\n");
+        }
+
+        return xml.Append("\t</LODS>\r\n</ModelInfo>\r\n").ToString();
+    }
+
+    /// <summary>The most LODs any one of the aircraft's own models has ("x_lod00" to "x_lod05" is 6),
+    /// counting the loose model files under its attachments and common folders; 1 if none are found.</summary>
+    private static int AircraftLodCount(AircraftInfo aircraft)
+    {
+        var simObjectFolder = Path.GetDirectoryName(Path.GetDirectoryName(aircraft.VendorPath))!;
+        var most = new[] { "attachments", "common" }
+            .Select(f => Path.Combine(simObjectFolder, f))
+            .Where(Directory.Exists)
+            .SelectMany(f => Directory.EnumerateFiles(f, "*", CaseInsensitiveRecursive))
+            .Select(f => (Folder: Path.GetDirectoryName(f)!, Match: LodFileName().Match(Path.GetFileName(f))))
+            .Where(x => x.Match.Success)
+            .GroupBy(x => (x.Folder, Base: x.Match.Groups["base"].Value.ToLowerInvariant()))
+            .Select(g => g.Select(x => int.Parse(x.Match.Groups["lod"].Value)).Distinct().Count())
+            .DefaultIfEmpty(1)
+            .Max();
+        return Math.Clamp(most, 1, 10);
+    }
+
+    [GeneratedRegex(@"^(?<base>.+)_lod(?<lod>\d+)\.gltf(\.fsc)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex LodFileName();
+
+    private static IEnumerable<string> ModelFolders(string liveryFolder) =>
+        Directory.EnumerateDirectories(liveryFolder, "model.*", CaseInsensitive);
+
+    /// <summary>The paint files of a livery (its texture folders, without .json sidecars or texture.cfg),
+    /// keyed by their path inside the livery folder.</summary>
+    private static Dictionary<string, string> TextureFiles(string liveryFolder) =>
+        Directory.EnumerateDirectories(liveryFolder, "texture*", CaseInsensitive)
+            .Where(d => IsTextureFolderName(Path.GetFileName(d)!))
+            .SelectMany(d => Directory.EnumerateFiles(d, "*", CaseInsensitiveRecursive))
+            .Where(f => !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(Path.GetFileName(f), "texture.cfg", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(f => Path.GetRelativePath(liveryFolder, f), f => f, StringComparer.OrdinalIgnoreCase);
+
+    private static bool SameContent(string a, string b)
+    {
+        if (new FileInfo(a).Length != new FileInfo(b).Length)
+        {
+            return false;
+        }
+
+        using var first = File.OpenRead(a);
+        using var second = File.OpenRead(b);
+        var bufferA = new byte[81920];
+        var bufferB = new byte[81920];
+        int read;
+        while ((read = first.Read(bufferA, 0, bufferA.Length)) > 0)
+        {
+            second.ReadExactly(bufferB, 0, read);
+            if (!bufferA.AsSpan(0, read).SequenceEqual(bufferB.AsSpan(0, read)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool PathsEqual(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Copies a folder, decompressing every zlib ".fsc" file (".fsc" dropped from its name).</summary>
+    private static void CopyDecompressingFsc(string sourceFolder, string destFolder, CancellationToken cancellationToken)
+    {
+        foreach (var file in Directory.EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var target = Path.Combine(destFolder, Path.GetRelativePath(sourceFolder, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+            if (file.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase) && TryDecompressZlib(file, target[..^".fsc".Length]))
+            {
+                continue;
+            }
+
+            File.Copy(file, target, overwrite: true);
+        }
+    }
 
     private static bool HoldsPaint(string liveryFolder) =>
         Directory.EnumerateDirectories(liveryFolder, "*", CaseInsensitive)
