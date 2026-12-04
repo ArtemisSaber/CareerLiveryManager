@@ -922,6 +922,14 @@ public sealed class PackageBuilder
         foreach (var siblingName in siblingNames)
         {
             var sourceSibling = Path.Combine(sourceVendorDir, siblingName);
+            if (string.Equals(Path.GetFullPath(sourceSibling).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(winningSourceFolder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+            {
+                // The livery's own source folder: a staged official livery names the official folder
+                // it came from (its models are only in the game's encrypted package), which the game
+                // already has. Copying it would add a second copy of the livery under that name.
+                continue;
+            }
+
             var destSibling = Path.Combine(vendorDestDir, siblingName);
             if (Directory.Exists(destSibling))
             {

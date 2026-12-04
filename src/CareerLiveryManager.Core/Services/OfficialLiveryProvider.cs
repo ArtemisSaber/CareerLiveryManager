@@ -72,7 +72,8 @@ public sealed partial class OfficialLiveryProvider
     /// <see cref="LiverySourceInspector.Inspect"/>. Every ".fsc" file is decompressed (".fsc" dropped
     /// from its name); everything else is copied as is. A livery.cfg is written when the folder has
     /// none, which is always the case for MSFS 2024's own content. A livery that paints with another
-    /// livery's 3D model gets a copy of that model (<see cref="FindModelDonor"/>), and each model
+    /// livery's 3D model gets a copy of that model (<see cref="FindModelDonor"/>), one whose models
+    /// are only in the encrypted .fsarchive points at them (<see cref="PointAtArchivedModels"/>), and each model
     /// folder gets the livery.xml the game needs to merge it (<see cref="WriteMissingLiveryXmls"/>).
     /// What was inferred along the way is added to <paramref name="notes"/>. Nothing is left behind
     /// on failure.
@@ -87,7 +88,12 @@ public sealed partial class OfficialLiveryProvider
             Directory.CreateDirectory(dest);
             CopyDecompressingFsc(livery.FolderPath, dest, cancellationToken);
 
-            if (!ModelFolders(livery.FolderPath).Any())
+            var compiled = CompiledFiles.Load(aircraft.PackageFolder);
+            var liveryRelative = Path.GetRelativePath(aircraft.PackageFolder, livery.FolderPath);
+            WriteMissingCompiledFiles(dest, liveryRelative, compiled);
+            PointAtArchivedModels(livery, aircraft, liveryRelative, dest, notes);
+
+            if (!ModelFolders(dest).Any())
             {
                 var donor = FindModelDonor(livery, aircraft);
                 if (donor is not null)
@@ -104,9 +110,6 @@ public sealed partial class OfficialLiveryProvider
                     notes?.Add($"'{livery.FolderName}' has no 3D paint model of its own and it's unclear which other livery's it uses, so none was added: in-game it may show without its stripes or decals.");
                 }
             }
-
-            var compiled = CompiledFiles.Load(aircraft.PackageFolder);
-            var liveryRelative = Path.GetRelativePath(aircraft.PackageFolder, livery.FolderPath);
 
             if (!Directory.EnumerateFiles(dest, "livery.cfg", CaseInsensitive).Any())
             {
@@ -383,8 +386,13 @@ public sealed partial class OfficialLiveryProvider
         }
     }
 
-    internal static string BuildLiveryXml(string modelFile, int lodCount)
+    internal static string BuildLiveryXml(string modelFile, int lodCount) =>
+        BuildLiveryXml(Enumerable.Repeat(modelFile, lodCount).ToList());
+
+    /// <summary>A livery.xml whose LOD n uses <paramref name="modelFilePerLod"/>[n].</summary>
+    internal static string BuildLiveryXml(IReadOnlyList<string> modelFilePerLod)
     {
+        var lodCount = modelFilePerLod.Count;
         var xml = new StringBuilder()
             .Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n")
             .Append("<!-- Written by Career Livery Manager: the official livery.xml is in the aircraft's encrypted package. -->\r\n")
@@ -393,7 +401,7 @@ public sealed partial class OfficialLiveryProvider
         for (var lod = 0; lod < lodCount; lod++)
         {
             var minSize = lod == lodCount - 1 ? 0 : 100 >> lod;
-            xml.Append($"\t\t<LOD minSize=\"{minSize}\" ModelFile=\"{System.Security.SecurityElement.Escape(modelFile)}\"/>\r\n");
+            xml.Append($"\t\t<LOD minSize=\"{minSize}\" ModelFile=\"{System.Security.SecurityElement.Escape(modelFilePerLod[lod])}\"/>\r\n");
         }
 
         return xml.Append("\t</LODS>\r\n</ModelInfo>\r\n").ToString();
@@ -419,6 +427,154 @@ public sealed partial class OfficialLiveryProvider
 
     [GeneratedRegex(@"^(?<base>.+)_lod(?<lod>\d+)\.gltf(\.fsc)?$", RegexOptions.IgnoreCase)]
     private static partial Regex LodFileName();
+
+    /// <summary>
+    /// Some official liveries paint with 3D models that exist only inside the package's encrypted
+    /// .fsarchive: each painted 707 livery's airline markings are "model.airframe/
+    /// livery_airframe_lod00.gltf", "model.tail/tail_lod00.gltf"... in its own folder (copied without
+    /// them the plane showed its bare white base paint), and the CJ4's loose model folders hold LODs
+    /// 1 to 7 but not LOD 0. They can't be copied, but the package's _model_stats.json names every
+    /// model it has, and the game resolves a path into another package like any other: each such
+    /// model folder gets a livery.xml listing its LODs in order, the copied file where there is one
+    /// and the original ("..\..\panam\model.airframe\livery_airframe_lod00.gltf") where there isn't.
+    /// </summary>
+    private static void PointAtArchivedModels(OfficialLiveryInfo livery, AircraftInfo aircraft, string liveryRelative, string dest, ICollection<string>? notes)
+    {
+        var prefix = FsArchive.NormalizePath(liveryRelative) + "/";
+        var folders = ModelStatsPaths(aircraft.PackageFolder)
+            .Where(p => p.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(p => p[prefix.Length..].Split('/'))
+            .Where(parts => parts.Length == 2 &&
+                            parts[0].StartsWith("model.", StringComparison.Ordinal) &&
+                            parts[1].EndsWith(".gltf", StringComparison.Ordinal) &&
+                            !LooseFileExists(Path.Combine(livery.FolderPath, parts[0]), parts[1]))
+            .GroupBy(parts => parts[0], parts => parts[1])
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToList();
+
+        var pointed = new List<string>();
+        foreach (var folder in folders)
+        {
+            var target = Path.Combine(dest, folder.Key);
+            if (LooseFileExists(target, "livery.xml"))
+            {
+                continue;
+            }
+
+            var copied = Directory.Exists(target)
+                ? Directory.EnumerateFiles(target, "*.gltf", CaseInsensitive).Select(f => Path.GetFileName(f)!).ToList()
+                : new List<string>();
+            var models = copied.Select(f => (Lod: LodOf(f), File: f))
+                .Concat(folder.Select(f => (Lod: LodOf(f), File: $@"..\..\{livery.FolderName}\{folder.Key}\{f}")))
+                .ToList();
+            if (models.Any(m => m.Lod is not null))
+            {
+                // Matching by name only ever used the "_LOD<n>" files (the CJ4 keeps a helper.gltf beside them).
+                models = models.Where(m => m.Lod is not null).ToList();
+            }
+
+            var byLod = models.GroupBy(m => m.Lod ?? 0).ToDictionary(g => g.Key, g => g.Select(m => m.File).ToList());
+            if ((models.Count > 1 && models.Any(m => m.Lod is null)) || byLod.Values.Any(files => files.Count > 1))
+            {
+                notes?.Add($"'{folder.Key}' of '{livery.FolderName}' has models in the aircraft's encrypted package that couldn't be put in LOD order, so none were added: in-game that part may show unpainted.");
+                continue;
+            }
+
+            // One entry per LOD from 0 up; a missing LOD repeats the nearest one below it (or above, for 0).
+            var perLod = new List<string>();
+            for (var lod = 0; lod <= byLod.Keys.Max(); lod++)
+            {
+                perLod.Add(byLod.TryGetValue(lod, out var files) ? files[0] : perLod.LastOrDefault() ?? byLod[byLod.Keys.Min()][0]);
+            }
+
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "livery.xml"), BuildLiveryXml(perLod));
+            pointed.Add(folder.Key);
+        }
+
+        if (pointed.Count > 0)
+        {
+            notes?.Add($"'{livery.FolderName}' paints with 3D models that are only in the aircraft's encrypted package ({string.Join(", ", pointed)}); the copy points at those instead of copying them.");
+        }
+    }
+
+    private static int? LodOf(string fileName) =>
+        LodFileName().Match(fileName) is { Success: true } m ? int.Parse(m.Groups["lod"].Value) : null;
+
+    /// <summary>True if <paramref name="folder"/> holds <paramref name="fileName"/>, or its ".fsc",
+    /// whatever the case.</summary>
+    private static bool LooseFileExists(string folder, string fileName) =>
+        Directory.Exists(folder) &&
+        Directory.EnumerateFiles(folder, fileName + "*", CaseInsensitive)
+            .Select(Path.GetFileName)
+            .Any(f => string.Equals(f, fileName, StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(f, fileName + ".fsc", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The package-relative paths (lower case, '/') of every model the package's
+    /// _model_stats.json(.fsc) lists, compiled into an archive or not; empty if there's none.</summary>
+    private static IEnumerable<string> ModelStatsPaths(string packageFolder)
+    {
+        var file = Directory.Exists(packageFolder)
+            ? Directory.EnumerateFiles(packageFolder, "_model_stats.json*", CaseInsensitive)
+                .FirstOrDefault(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".json.fsc", StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (file is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(file);
+            using var json = file.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase)
+                ? System.Text.Json.JsonDocument.Parse(new ZLibStream(stream, CompressionMode.Decompress))
+                : System.Text.Json.JsonDocument.Parse(stream);
+            return json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? json.RootElement.EnumerateObject()
+                    .Where(p => p.Value.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    .Select(p => FsArchive.NormalizePath(p.Name))
+                    .ToList()
+                : Array.Empty<string>();
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            return Array.Empty<string>(); // unreadable stats: nothing to point at, same as before
+        }
+    }
+
+    /// <summary>
+    /// Writes the official livery's other compiled files where the copy has none, such as the 707's
+    /// panel\panel.cfg, which paints the registration. livery.cfg (rewritten) and texture.cfg
+    /// (<see cref="WriteMissingTextureCfgs"/>) are handled on their own.
+    /// </summary>
+    private static void WriteMissingCompiledFiles(string dest, string liveryRelative, CompiledFiles compiled)
+    {
+        var prefix = FsArchive.NormalizePath(liveryRelative) + "/";
+        foreach (var path in compiled.Paths.Where(p => p.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        {
+            var parts = path[prefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0 ||
+                (parts.Length == 1 && parts[0] == "livery.cfg") ||
+                parts[^1] == "texture.cfg")
+            {
+                continue;
+            }
+
+            var target = Path.Combine(new[] { dest }.Concat(parts).ToArray());
+            var folder = Path.GetDirectoryName(target)!;
+            if (Directory.Exists(folder) && Directory.EnumerateFiles(folder, parts[^1], CaseInsensitive).Any())
+            {
+                continue;
+            }
+
+            var bytes = compiled.Read(path);
+            if (bytes is not null)
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(target, bytes);
+            }
+        }
+    }
 
     private static IEnumerable<string> ModelFolders(string liveryFolder) =>
         Directory.EnumerateDirectories(liveryFolder, "model.*", CaseInsensitive);

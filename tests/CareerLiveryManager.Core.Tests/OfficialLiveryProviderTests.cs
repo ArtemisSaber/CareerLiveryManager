@@ -399,6 +399,135 @@ public sealed class OfficialLiveryProviderTests : IDisposable
             File.ReadAllText(Path.Combine(_s.PackageFolder("career-livery-official-livery06"), "layout.json")));
     }
 
+    // ---- models only in the encrypted archive (each painted 707 livery's airline markings) -------
+
+    /// <summary>The package's _model_stats.json.fsc, listing models by package-relative path the way
+    /// MSFS 2024 writes it (lower case, '/'), whether they're loose files or compiled away.</summary>
+    private void WriteModelStats(params string[] modelPaths) =>
+        _s.Tree.WriteFsc(
+            Path.Combine(_s.OfficialPackage, "_model_stats.json.fsc"),
+            "{\"format_version\":1," + string.Join(",", modelPaths.Select(m => $"\"{m}\":{{\"static_vertex_count\":1,\"node_count\":1}}")) + "}");
+
+    private static string StatsPath(string folder, string relative) =>
+        $"simobjects/airplanes/{SimObject}/liveries/{ApplyScenario.VendorName}/{folder}/{relative}";
+
+    /// <summary>A 707-style livery: full paint textures and a thumbnail loose, its markings models
+    /// listed in the model stats but not on disk.</summary>
+    private void AddArchivedModelLivery(string folder)
+    {
+        _s.Tree.Write(Official(folder, "texture", "b707_fuselage_1_albd.png.ktx2"), "paint-" + folder);
+        _s.Tree.Write(Official(folder, "texture", "livery_albd.tif.ktx2"), "markings-" + folder);
+        _s.Tree.Write(Official(folder, "thumbnail", "thumbnail.png"), "t");
+    }
+
+    [Fact]
+    public void Stage_ModelsOnlyInTheArchive_GetALiveryXmlPointingAtTheOfficialOnes()
+    {
+        AddArchivedModelLivery("pan am");
+        AddArchivedModelLivery("twa");
+        WriteModelStats(
+            StatsPath("pan am", "model.airframe/livery_airframe_lod00.gltf"),
+            StatsPath("pan am", "model.tail/tail_lod01.gltf"),
+            StatsPath("pan am", "model.tail/tail_lod00.gltf"),
+            StatsPath("twa", "model.wing_left/wing_left_lod00.gltf"),
+            $"simobjects/airplanes/{SimObject}/attachments/asobo/part_exterior_airframe/model/airframe_lod00.gltf");
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "pan am"), _s.Aircraft, Workspace, notes), "pan am");
+
+        Assert.Equal(new[] { @"..\..\pan am\model.airframe\livery_airframe_lod00.gltf" }, LodModelFiles(File.ReadAllText(Path.Combine(dest, "model.airframe", "livery.xml"))));
+        Assert.Equal(new[] { @"..\..\pan am\model.tail\tail_lod00.gltf", @"..\..\pan am\model.tail\tail_lod01.gltf" }, LodModelFiles(File.ReadAllText(Path.Combine(dest, "model.tail", "livery.xml"))));
+        Assert.Equal(new[] { "model.airframe", "model.tail" }, Directory.EnumerateDirectories(dest, "model.*").Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "livery.xml" }, Directory.EnumerateFiles(Path.Combine(dest, "model.airframe")).Select(Path.GetFileName));
+        Assert.Contains(notes, n => n.Contains("model.airframe, model.tail") && n.Contains("encrypted"));
+        Assert.DoesNotContain(notes, n => n.Contains("unclear"));
+    }
+
+    [Fact]
+    public void Stage_ModelsInTheStatsThatAreAlsoLoose_AreCopied_NotPointedAt()
+    {
+        AddModelLivery("livery05", "livery_5", ("stripes_2_albd.png.ktx2", "black"));
+        WriteModelStats(StatsPath("livery05", "model.fuselage/livery_5.gltf"));
+        var notes = new List<string>();
+
+        var dest = LiveryIn(_provider.Stage(_provider.List(_s.Aircraft).Single(l => l.FolderName == "livery05"), _s.Aircraft, Workspace, notes), "livery05");
+
+        Assert.Equal(new[] { "livery_5.gltf" }, LodModelFiles(File.ReadAllText(Path.Combine(dest, "model.fuselage", "livery.xml"))));
+        Assert.DoesNotContain(notes, n => n.Contains("encrypted"));
+    }
+
+    [Fact]
+    public void Stage_AModelFolderMissingOnlyItsLod0_ListsEveryLod_PointingAtTheArchivedOne()
+    {
+        // The CJ4: model.fuselage holds cj4_livery_lod01 to lod07 loose; lod00 is only in the archive.
+        _s.Tree.Write(Official("default_v2", "texture.fuselage", "cj4_albd.png.ktx2"), "paint");
+        _s.Tree.WriteFsc(Official("default_v2", "model.fuselage", "cj4_livery_lod01.gltf.fsc"), Gltf.Make(Gltf.Material("one")));
+        _s.Tree.WriteFsc(Official("default_v2", "model.fuselage", "cj4_livery_lod02.gltf.fsc"), Gltf.Make(Gltf.Material("two")));
+        _s.Tree.WriteFsc(Official("default_v2", "model.fuselage", "helper.gltf.fsc"), Gltf.Make(Gltf.Material("helper")));
+        WriteModelStats(
+            StatsPath("default_v2", "model.fuselage/helper.gltf"),
+            StatsPath("default_v2", "model.fuselage/cj4_livery_lod00.gltf"),
+            StatsPath("default_v2", "model.fuselage/cj4_livery_lod01.gltf"),
+            StatsPath("default_v2", "model.fuselage/cj4_livery_lod02.gltf"));
+
+        var dest = StageOfficial("default_v2");
+
+        Assert.Equal(
+            new[] { @"..\..\default_v2\model.fuselage\cj4_livery_lod00.gltf", "cj4_livery_lod01.gltf", "cj4_livery_lod02.gltf" },
+            LodModelFiles(File.ReadAllText(Path.Combine(dest, "model.fuselage", "livery.xml"))));
+        Assert.True(File.Exists(Path.Combine(dest, "model.fuselage", "cj4_livery_lod01.gltf")));
+    }
+
+    [Fact]
+    public void Stage_UnreadableModelStats_ChangeNothing()
+    {
+        AddArchivedModelLivery("pan am");
+        _s.Tree.WriteBytes(Path.Combine(_s.OfficialPackage, "_model_stats.json.fsc"), new byte[] { 1, 2, 3 });
+
+        var dest = StageOfficial("pan am");
+
+        Assert.Empty(Directory.EnumerateDirectories(dest, "model.*"));
+    }
+
+    [Fact]
+    public void Stage_WritesTheLiverysOtherCompiledFiles_LikeItsRegistrationPanel()
+    {
+        AddArchivedModelLivery("pan am");
+        WriteArchive(
+            (CompiledLivery("pan am", "livery.cfg"), "[GENERAL]\r\nName=Pan Am\r\n"),
+            (CompiledLivery("pan am", "panel", "panel.cfg"), "[VPainting01]\r\ntexture = Registration_Number\r\n"),
+            (CompiledLivery("pan am", "texture", "texture.cfg"), "[fltsim]\r\nfallback.1=..\\..\\..\\..\\common\\texture\r\n"),
+            (CompiledLivery("twa", "panel", "panel.cfg"), "twa"));
+
+        var dest = StageOfficial("pan am");
+
+        Assert.Equal("[VPainting01]\r\ntexture = Registration_Number\r\n", File.ReadAllText(Path.Combine(dest, "panel", "panel.cfg")));
+        Assert.Equal("[fltsim]\r\nfallback.1=..\\..\\..\\..\\common\\texture\r\n", File.ReadAllText(Path.Combine(dest, "texture", "texture.cfg")));
+        Assert.Contains("Name=Pan Am", File.ReadAllText(Path.Combine(dest, "livery.cfg")));
+        Assert.Equal(new[] { "livery.cfg", "panel", "texture", "thumbnail" }, Directory.EnumerateFileSystemEntries(dest).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Apply_AnArchivedModelLivery_TheWinnerPointsAtTheOfficialFolder_AndNoCopyOfItIsAdded()
+    {
+        AddArchivedModelLivery("pan am");
+        WriteModelStats(StatsPath("pan am", "model.airframe/livery_airframe_lod00.gltf"));
+        var staged = _provider.Stage(_provider.List(_s.Aircraft).Single(), _s.Aircraft, Workspace);
+
+        new PackageBuilder().Apply(new()
+        {
+            Aircraft = _s.Aircraft,
+            Source = new LiverySourceInspector().Inspect(staged).Single(),
+            PackageName = "career-livery-official-pan-am",
+        }, _s.Community);
+
+        var vendor = _s.DestVendor("career-livery-official-pan-am");
+        Assert.Equal(new[] { "!pan am" }, Directory.EnumerateDirectories(vendor).Select(Path.GetFileName));
+        Assert.Equal(new[] { @"..\..\pan am\model.airframe\livery_airframe_lod00.gltf" },
+            LodModelFiles(File.ReadAllText(Path.Combine(vendor, "!pan am", "model.airframe", "livery.xml"))));
+        Assert.Equal("markings-pan am", File.ReadAllText(Path.Combine(vendor, "!pan am", "texture", "livery_albd.tif.ktx2")));
+    }
+
     [Fact]
     public void Staged_IsFoundByTheInspector_AsALiveryForThisAircraft()
     {

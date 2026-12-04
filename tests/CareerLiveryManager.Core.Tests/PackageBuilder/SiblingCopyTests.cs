@@ -53,6 +53,23 @@ public sealed class SiblingCopyTests
     }
 
     [Fact]
+    public void LiveryXmlNamingTheLiverysOwnFolder_IsNotCopiedAsASibling()
+    {
+        // A staged official livery points its encrypted models at the official folder it came from,
+        // which has the same name as its own source folder: the game has that one already.
+        using var s = new ApplyScenario("asobo_b737max");
+        s.AddOfficialSlotWithParts("commercial_freelance_01");
+        s.AddSourceLivery("official_twa");
+        s.AddSourceFile("official_twa", @"model.airframe\livery.xml",
+            "<ModelInfo><LODS><LOD minSize=\"0\" ModelFile=\"..\\..\\official_twa\\model.airframe\\livery_airframe_lod00.gltf\"/></LODS></ModelInfo>");
+
+        var result = s.Apply("official_twa", s.Activity("commercial"));
+
+        Assert.False(Directory.Exists(Path.Combine(s.DestVendor(), "official_twa")));
+        Assert.DoesNotContain(result.Notes, n => n.Contains("sibling 'official_twa'"));
+    }
+
+    [Fact]
     public void SiblingReferencedButAbsentFromTheSourcePack_IsReportedInTheNotes()
     {
         using var s = new ApplyScenario("asobo_b737max");
