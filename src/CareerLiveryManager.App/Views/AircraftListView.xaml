@@ -119,7 +119,7 @@
                                 <!-- Aircraft with Career jobs say so up front, so you know a click leads to a per-job choice. -->
                                 <Border Grid.Row="2" Margin="0,6,0,0" HorizontalAlignment="Center" VerticalAlignment="Top"
                                         BorderThickness="1" CornerRadius="4" Padding="7,2" BorderBrush="#1B4A57" Background="#0E1A1F"
-                                        Visibility="{Binding ActivityCount, Converter={StaticResource CountToVisibility}}">
+                                        Visibility="{Binding SlotBadgeCount, Converter={StaticResource CountToVisibility}}">
                                     <TextBlock Text="{Binding ActivityBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource AccentBrush}"/>
                                 </Border>
 

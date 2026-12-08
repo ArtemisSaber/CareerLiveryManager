@@ -42,26 +42,36 @@ public sealed partial class OfficialLiveryProvider
     };
 
     /// <summary>
-    /// The official liveries installed for <paramref name="aircraft"/>: every folder under its vendor
-    /// liveries folder that holds paint (a texture folder or a model part). Folders starting with "_"
-    /// are shared assets other liveries borrow from, not liveries, so they're left out.
+    /// The official liveries installed for <paramref name="aircraft"/>: every folder that holds paint
+    /// (a texture folder or a model part) under its official liveries folders
+    /// (<see cref="AircraftInfo.OfficialLiveryFolders"/>: usually just its vendor folder, several
+    /// painters' folders on the TFDi MD-11). Folders starting with "_" are shared assets other liveries
+    /// borrow from, not liveries, so they're left out. Each one's required_tags is read from the
+    /// package's readable archives, for picking the liveries that fit one aircraft version.
     /// </summary>
     public IReadOnlyList<OfficialLiveryInfo> List(AircraftInfo aircraft)
     {
-        if (!Directory.Exists(aircraft.VendorPath))
+        var vendorDirs = aircraft.OfficialLiveryFolders.Where(Directory.Exists).ToList();
+        if (vendorDirs.Count == 0)
         {
             return Array.Empty<OfficialLiveryInfo>();
         }
 
-        return Directory.EnumerateDirectories(aircraft.VendorPath)
-            .Select(dir => (Path: dir, Name: Path.GetFileName(dir)))
+        var showVendor = vendorDirs.Count > 1;
+        var compiled = new Lazy<CompiledFiles>(() => CompiledFiles.Load(aircraft.PackageFolder));
+        return vendorDirs
+            .SelectMany(Directory.EnumerateDirectories)
+            .Select(dir => (Path: dir, Name: Path.GetFileName(dir), Vendor: Path.GetFileName(Path.GetDirectoryName(dir))))
             .Where(d => !d.Name.StartsWith('_') && !d.Name.StartsWith('!') && HoldsPaint(d.Path))
             .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Vendor, StringComparer.OrdinalIgnoreCase)
             .Select(d => new OfficialLiveryInfo
             {
                 FolderPath = d.Path,
                 FolderName = d.Name,
+                DisplayName = showVendor ? $"{d.Vendor}/{d.Name}" : d.Name,
                 ThumbnailPath = FindThumbnail(d.Path),
+                RequiredTags = LiveryCfgEditor.ParseRequiredTags(compiled.Value.ReadLiveryCfg(aircraft.PackageFolder, d.Path)),
             })
             .ToList();
     }
@@ -105,7 +115,7 @@ public sealed partial class OfficialLiveryProvider
 
                     notes?.Add($"'{livery.FolderName}' has no 3D paint model of its own; using the one from '{Path.GetFileName(donor)}', the official livery that shares the most of its colour files.");
                 }
-                else if (Directory.EnumerateDirectories(aircraft.VendorPath).Any(d => !PathsEqual(d, livery.FolderPath) && ModelFolders(d).Any()))
+                else if (Directory.EnumerateDirectories(livery.VendorPath).Any(d => !PathsEqual(d, livery.FolderPath) && ModelFolders(d).Any()))
                 {
                     notes?.Add($"'{livery.FolderName}' has no 3D paint model of its own and it's unclear which other livery's it uses, so none was added: in-game it may show without its stripes or decals.");
                 }
@@ -119,7 +129,7 @@ public sealed partial class OfficialLiveryProvider
                     officialCfg is null ? BuildLiveryCfg(livery.FolderName) : WithoutSelectionSection(officialCfg));
             }
 
-            WriteMissingTextureCfgs(dest, liveryRelative, aircraft, compiled);
+            WriteMissingTextureCfgs(dest, liveryRelative, livery, aircraft, compiled);
             WriteMissingLiveryXmls(dest, aircraft, notes);
 
             return root;
@@ -155,7 +165,7 @@ public sealed partial class OfficialLiveryProvider
     {
         var lines = new List<string>
         {
-            "; Official livery.cfg (compiled into the aircraft's .fsarchive), copied by Career Livery Manager minus its Selection section (required_tags), so it applies to every version of the aircraft.",
+            "; Official livery.cfg (compiled into the aircraft's .fsarchive), copied by Career Livery Manager minus its Selection section (required_tags), so it applies to every version of the aircraft unless a Selection section below names one.",
         };
 
         var inSelection = false;
@@ -187,7 +197,7 @@ public sealed partial class OfficialLiveryProvider
     /// liveries, which hold nothing but a texture.cfg pointing at their standard twin), else one built
     /// from <see cref="BaseTextureChain"/>. A folder that already has one keeps it.
     /// </summary>
-    private static void WriteMissingTextureCfgs(string dest, string liveryRelative, AircraftInfo aircraft, CompiledFiles compiled)
+    private static void WriteMissingTextureCfgs(string dest, string liveryRelative, OfficialLiveryInfo livery, AircraftInfo aircraft, CompiledFiles compiled)
     {
         var liveryPrefix = FsArchive.NormalizePath(liveryRelative) + "/";
         var compiledFolders = compiled.Paths
@@ -214,7 +224,7 @@ public sealed partial class OfficialLiveryProvider
                 continue;
             }
 
-            var chain = BaseTextureChain(folderName, aircraft, compiled);
+            var chain = BaseTextureChain(folderName, livery, aircraft, compiled);
             if (chain.Count > 0)
             {
                 File.WriteAllText(Path.Combine(folder, "texture.cfg"), BuildTextureCfg(chain));
@@ -231,10 +241,10 @@ public sealed partial class OfficialLiveryProvider
     /// borrowed: those resolve the same from any livery, unlike "..\..\&lt;other livery&gt;\texture".
     /// Empty when there's nothing to go on.
     /// </summary>
-    private static IReadOnlyList<string> BaseTextureChain(string textureFolderName, AircraftInfo aircraft, CompiledFiles compiled)
+    private static IReadOnlyList<string> BaseTextureChain(string textureFolderName, OfficialLiveryInfo livery, AircraftInfo aircraft, CompiledFiles compiled)
     {
-        var simObjectFolder = Path.GetDirectoryName(Path.GetDirectoryName(aircraft.VendorPath))!;
-        var vendor = Regex.Escape(FsArchive.NormalizePath(Path.GetRelativePath(aircraft.PackageFolder, aircraft.VendorPath)));
+        var simObjectFolder = Path.GetDirectoryName(Path.GetDirectoryName(livery.VendorPath))!;
+        var vendor = Regex.Escape(FsArchive.NormalizePath(Path.GetRelativePath(aircraft.PackageFolder, livery.VendorPath)));
         var simObject = Regex.Escape(FsArchive.NormalizePath(Path.GetRelativePath(aircraft.PackageFolder, simObjectFolder)));
         var sameFolder = Regex.Escape(textureFolderName.ToLowerInvariant());
 
@@ -278,40 +288,6 @@ public sealed partial class OfficialLiveryProvider
     [GeneratedRegex(@"^\s*fallback\.\d+\s*=\s*(?<value>.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex FallbackLine();
 
-    /// <summary>The package's .fsarchive files (top level of the package folder), read as one.</summary>
-    private sealed class CompiledFiles
-    {
-        private readonly List<FsArchive> _archives;
-
-        private CompiledFiles(List<FsArchive> archives) => _archives = archives;
-
-        public static CompiledFiles Load(string packageFolder) => new(
-            Directory.Exists(packageFolder)
-                ? Directory.EnumerateFiles(packageFolder, "*.fsarchive", CaseInsensitive)
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .Select(FsArchive.TryOpen)
-                    .OfType<FsArchive>()
-                    .ToList()
-                : new List<FsArchive>());
-
-        public IEnumerable<string> Paths => _archives.SelectMany(a => a.Paths).Distinct();
-
-        public byte[]? Read(string packageRelativePath) =>
-            _archives.Select(a => a.Read(packageRelativePath)).FirstOrDefault(b => b is not null);
-
-        public string? ReadText(string packageRelativePath)
-        {
-            var bytes = Read(packageRelativePath);
-            if (bytes is null)
-            {
-                return null;
-            }
-
-            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            return reader.ReadToEnd();
-        }
-    }
-
     /// <summary>
     /// The official livery whose 3D paint model <paramref name="livery"/> uses, when it has none of its
     /// own. On the Citation X, liveries 04, 06 and 07 only recolour another livery's stripe geometry
@@ -323,13 +299,13 @@ public sealed partial class OfficialLiveryProvider
     /// </summary>
     internal static string? FindModelDonor(OfficialLiveryInfo livery, AircraftInfo aircraft)
     {
-        if (ModelFolders(livery.FolderPath).Any() || !Directory.Exists(aircraft.VendorPath))
+        if (ModelFolders(livery.FolderPath).Any() || !Directory.Exists(livery.VendorPath))
         {
             return null;
         }
 
         var own = TextureFiles(livery.FolderPath);
-        var ranked = Directory.EnumerateDirectories(aircraft.VendorPath)
+        var ranked = Directory.EnumerateDirectories(livery.VendorPath)
             .Where(d => !PathsEqual(d, livery.FolderPath))
             .Where(d => !Path.GetFileName(d).StartsWith('_') && !Path.GetFileName(d).StartsWith('!'))
             .Where(d => ModelFolders(d).Any())
@@ -465,7 +441,7 @@ public sealed partial class OfficialLiveryProvider
                 ? Directory.EnumerateFiles(target, "*.gltf", CaseInsensitive).Select(f => Path.GetFileName(f)!).ToList()
                 : new List<string>();
             var models = copied.Select(f => (Lod: LodOf(f), File: f))
-                .Concat(folder.Select(f => (Lod: LodOf(f), File: $@"..\..\{livery.FolderName}\{folder.Key}\{f}")))
+                .Concat(folder.Select(f => (Lod: LodOf(f), File: $@"{OriginalLiveryFromCopy(livery, aircraft)}\{folder.Key}\{f}")))
                 .ToList();
             if (models.Any(m => m.Lod is not null))
             {
@@ -496,6 +472,19 @@ public sealed partial class OfficialLiveryProvider
         {
             notes?.Add($"'{livery.FolderName}' paints with 3D models that are only in the aircraft's encrypted package ({string.Join(", ", pointed)}); the copy points at those instead of copying them.");
         }
+    }
+
+    /// <summary>
+    /// The official livery's folder as seen from a model folder of its copy, which is installed in
+    /// the aircraft's vendor folder: "..\..\panam" when that's where the official one is too, and
+    /// "..\..\..\hues_ge\oh-lga" when it's in another (the TFDi MD-11's painters' folders).
+    /// </summary>
+    internal static string OriginalLiveryFromCopy(OfficialLiveryInfo livery, AircraftInfo aircraft)
+    {
+        var officialVendor = Path.GetFileName(livery.VendorPath);
+        return string.Equals(officialVendor, aircraft.VendorName, StringComparison.OrdinalIgnoreCase)
+            ? $@"..\..\{livery.FolderName}"
+            : $@"..\..\..\{officialVendor}\{livery.FolderName}";
     }
 
     private static int? LodOf(string fileName) =>

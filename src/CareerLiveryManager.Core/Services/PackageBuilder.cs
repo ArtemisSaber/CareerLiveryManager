@@ -124,7 +124,7 @@ public sealed class PackageBuilder
         var files = new List<PlannedFile>();
         CollectPlannedFiles(request, files);
 
-        var manifest = BuildManifestJson(request.Aircraft.Title, request.Activity, request.Aircraft.SimObjectName);
+        var manifest = BuildManifestJson(request.Aircraft.Title, request.Activity, request.Aircraft.SimObjectName, VariantOf(request));
 
         return new PackagePreview
         {
@@ -283,16 +283,18 @@ public sealed class PackageBuilder
             var baseDest = Path.Combine(vendorDestDir, request.Source.BaseFolderName);
             CopyDirectoryRecursive(request.Source.BaseFolderPath, baseDest);
 
-            var drDestName = WinningLiveryFolderName(request.Aircraft.SimObjectName, request.Source.DrFolderName!);
+            var drDestName = WinningLiveryFolderName(request, request.Source.DrFolderName!);
             var drDest = Path.Combine(vendorDestDir, drDestName);
             CopyDirectoryRecursive(request.Source.DrFolderPath!, drDest);
 
             var drCfgPath = Path.Combine(drDest, "livery.cfg");
             if (File.Exists(drCfgPath))
             {
-                _cfgEditor.SetLiveryName(drCfgPath, WinningLiveryDisplayName(request.Aircraft.SimObjectName, request.Source.DrFolderName!));
+                _cfgEditor.SetLiveryName(drCfgPath, WinningLiveryDisplayName(request, request.Source.DrFolderName!));
                 AddCareerPriorityTags(request.Aircraft.SimObjectName, drCfgPath, notes);
             }
+
+            SetVariantTags(request, drCfgPath, notes);
 
             var textureCfgPath = Directory.EnumerateFiles(drDest, "texture.cfg", MsfsFiles.AllDirectories).FirstOrDefault();
             if (textureCfgPath is not null)
@@ -300,31 +302,33 @@ public sealed class PackageBuilder
                 _cfgEditor.FixDrFallback(textureCfgPath, $@"..\..\{request.Source.BaseFolderName}\texture");
             }
 
-            if (string.Equals(request.Aircraft.SimObjectName, B737MaxSimObjectName, StringComparison.OrdinalIgnoreCase))
+            if (CopiesSameVendorSiblings(request.Aircraft.SimObjectName))
             {
                 CopySameVendorSiblingFolders(drDest, request.Source.DrFolderPath!, vendorDestDir, notes);
             }
         }
         else
         {
-            var destName = WinningLiveryFolderName(request.Aircraft.SimObjectName, request.Source.BaseFolderName);
+            var destName = WinningLiveryFolderName(request, request.Source.BaseFolderName);
             var dest = Path.Combine(vendorDestDir, destName);
             CopyDirectoryRecursive(request.Source.BaseFolderPath, dest);
 
             var cfgPath = Path.Combine(dest, "livery.cfg");
             if (File.Exists(cfgPath))
             {
-                _cfgEditor.SetLiveryName(cfgPath, WinningLiveryDisplayName(request.Aircraft.SimObjectName, request.Source.BaseFolderName));
+                _cfgEditor.SetLiveryName(cfgPath, WinningLiveryDisplayName(request, request.Source.BaseFolderName));
                 AddCareerPriorityTags(request.Aircraft.SimObjectName, cfgPath, notes);
             }
 
-            if (string.Equals(request.Aircraft.SimObjectName, B737MaxSimObjectName, StringComparison.OrdinalIgnoreCase))
+            SetVariantTags(request, cfgPath, notes);
+
+            if (CopiesSameVendorSiblings(request.Aircraft.SimObjectName))
             {
                 CopySameVendorSiblingFolders(dest, request.Source.BaseFolderPath, vendorDestDir, notes);
             }
         }
 
-        File.WriteAllText(Path.Combine(packageFolder, "manifest.json"), BuildManifestJson(request.Aircraft.Title, request.Activity, request.Aircraft.SimObjectName));
+        File.WriteAllText(Path.Combine(packageFolder, "manifest.json"), BuildManifestJson(request.Aircraft.Title, request.Activity, request.Aircraft.SimObjectName, VariantOf(request)));
         WriteLayoutJson(packageFolder);
 
         return new ApplyResult { PackageFolder = packageFolder, Notes = notes };
@@ -889,6 +893,19 @@ public sealed class PackageBuilder
     /// to render at all and shows up blank/white. This copies any such sibling straight from the
     /// third-party source, never from Official content.
     /// </summary>
+    /// <summary>The TFDi MD-11 is its own aircraft: SimObject "tfdi_design_md-11".</summary>
+    private const string Md11SimObjectName = "tfdi_design_md-11";
+
+    /// <summary>
+    /// Aircraft whose liveries were seen sharing a sibling folder (<see cref="CopySameVendorSiblingFolders"/>)
+    /// in the plain and DR recipes: the 737 MAX's "Kuro" packs, and the TFDi MD-11's AJP "Pan American
+    /// Pack FS24", whose registrations take the tail, wings and engines from "..\..\Common_Files_PAA"
+    /// (texture.cfg fallback.1). Without that folder those parts show the aircraft's white base paint.
+    /// </summary>
+    private static bool CopiesSameVendorSiblings(string simObjectName) =>
+        string.Equals(simObjectName, B737MaxSimObjectName, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(simObjectName, Md11SimObjectName, StringComparison.OrdinalIgnoreCase);
+
     private static void CopySameVendorSiblingFolders(string winningDest, string winningSourceFolder, string vendorDestDir, List<string> notes)
     {
         var siblingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -963,9 +980,17 @@ public sealed class PackageBuilder
         }
 
         var segments = relativePath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        var relativeSegments = segments.SkipWhile(s => s == "..").ToArray();
-        if (relativeSegments.Length < 2 ||
-            string.Equals(relativeSegments[1], "liveries", StringComparison.OrdinalIgnoreCase) ||
+        var ups = segments.TakeWhile(s => s == "..").Count();
+        var relativeSegments = segments.Skip(ups).ToArray();
+
+        // Both texture.cfg and livery.xml sit one folder below the livery's, so a sibling livery
+        // folder is exactly two levels up: "..\texture" is the livery's own folder,
+        // "..\..\..\..\texture" the aircraft's, and "..\..\..\hues_ge\oh-lga\..." (an official MD-11
+        // livery's copy pointing at the original) another vendor folder's. The sibling may be used
+        // as a texture folder as it is: "..\..\Common_Files_PAA" in the MD-11's Pan Am pack.
+        if (ups != 2 ||
+            relativeSegments.Length == 0 ||
+            (relativeSegments.Length >= 2 && string.Equals(relativeSegments[1], "liveries", StringComparison.OrdinalIgnoreCase)) ||
             string.Equals(relativeSegments[0], FallbackBaseFolderName, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -1077,7 +1102,52 @@ public sealed class PackageBuilder
 
         var useDr = request.UseDr && request.Source.HasDr;
         var name = useDr ? request.Source.DrFolderName! : request.Source.BaseFolderName;
-        return WinningLiveryFolderName(request.Aircraft.SimObjectName, name!);
+        return WinningLiveryFolderName(request, name!);
+    }
+
+    /// <summary>The version the livery is for, or null for every version ("All versions", or a
+    /// request made with an activity or for the Citation X, whose recipes don't use versions).</summary>
+    private static AircraftVariantInfo? VariantOf(ApplyLiveryRequest request) =>
+        request.Variant is { IsAllVersions: false } variant && request.Activity is null && !IsCitationXFamily(request)
+            ? variant
+            : null;
+
+    /// <summary>
+    /// The winning folder name of a livery for one version: one more "!" than an "All versions"
+    /// livery gets ("!!N66NA"). An aircraft can have both, and both are offered on that version (no
+    /// required_tags fits every version), so the version's own must sort first.
+    /// </summary>
+    private static string WinningLiveryFolderName(ApplyLiveryRequest request, string folderName) =>
+        (VariantOf(request) is null ? string.Empty : "!") + WinningLiveryFolderName(request.Aircraft.SimObjectName, folderName);
+
+    /// <summary>The [General] Name to match <see cref="WinningLiveryFolderName(ApplyLiveryRequest, string)"/>,
+    /// with the version after it so the versions' liveries can be told apart in Free Flight:
+    /// "!!N66NA (PAX / GE)". ASCII only: the game's .cfg files are plain text of unknown encoding.</summary>
+    private static string WinningLiveryDisplayName(ApplyLiveryRequest request, string folderName) =>
+        VariantOf(request) is { } variant
+            ? "!" + WinningLiveryDisplayName(request.Aircraft.SimObjectName, folderName) + $" ({variant.DisplayName.Replace(" · ", " / ")})"
+            : WinningLiveryDisplayName(request.Aircraft.SimObjectName, folderName);
+
+    /// <summary>For a livery for one version, makes the version's tags the winning livery.cfg's
+    /// required_tags, replacing the livery's own, so the game offers it on that version only.</summary>
+    private void SetVariantTags(ApplyLiveryRequest request, string liveryCfgPath, List<string> notes)
+    {
+        if (VariantOf(request) is not { } variant)
+        {
+            return;
+        }
+
+        if (!File.Exists(liveryCfgPath))
+        {
+            notes.Add($"Version {variant.DisplayName}: the livery has no livery.cfg to write its required_tags to, so it may show on every version.");
+            return;
+        }
+
+        var own = _cfgEditor.ReadRequiredTags(liveryCfgPath);
+        _cfgEditor.SetRequiredTags(liveryCfgPath, variant.RequiredTags);
+        notes.Add(own is null
+            ? $"Version {variant.DisplayName}: set required_tags = \"{variant.RequiredTags}\" and the '!!' sort prefix."
+            : $"Version {variant.DisplayName}: set required_tags = \"{variant.RequiredTags}\" (the livery had \"{own}\") and the '!!' sort prefix.");
     }
 
     private static string StripLeadingBang(string name) => name.TrimStart('!');
@@ -1167,11 +1237,11 @@ public sealed class PackageBuilder
         else if (useDr)
         {
             AddFolder(request.Source.BaseFolderPath, request.Source.BaseFolderName);
-            AddFolder(request.Source.DrFolderPath!, WinningLiveryFolderName(request.Aircraft.SimObjectName, request.Source.DrFolderName!));
+            AddFolder(request.Source.DrFolderPath!, WinningLiveryFolderName(request, request.Source.DrFolderName!));
         }
         else
         {
-            AddFolder(request.Source.BaseFolderPath, WinningLiveryFolderName(request.Aircraft.SimObjectName, request.Source.BaseFolderName));
+            AddFolder(request.Source.BaseFolderPath, WinningLiveryFolderName(request, request.Source.BaseFolderName));
         }
     }
 
@@ -1194,9 +1264,11 @@ public sealed class PackageBuilder
         }
     }
 
-    private static string BuildManifestJson(string aircraftTitle, AircraftActivityInfo? activity, string? simObjectName)
+    private static string BuildManifestJson(string aircraftTitle, AircraftActivityInfo? activity, string? simObjectName, AircraftVariantInfo? variant = null)
     {
-        var titleSuffix = activity is null ? string.Empty : $" - {activity.DisplayName}";
+        var titleSuffix = activity is not null ? $" - {activity.DisplayName}"
+            : variant is not null ? $" - {variant.DisplayName}"
+            : string.Empty;
         var manifest = new
         {
             dependencies = Array.Empty<object>(),
@@ -1219,6 +1291,10 @@ public sealed class PackageBuilder
             career_activity = activity?.ActivityKey ?? "",
             career_activity_display = activity?.DisplayName ?? "",
             career_activity_folder = activity?.OfficialFolderName ?? "",
+            // The aircraft version (required_tags set) the livery is for; empty for every version.
+            career_variant = variant?.Key ?? "",
+            career_variant_display = variant?.DisplayName ?? "",
+            career_variant_tags = variant?.RequiredTags ?? "",
         };
 
         return JsonSerializer.Serialize(manifest, JsonOptions);

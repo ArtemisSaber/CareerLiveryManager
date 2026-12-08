@@ -7,6 +7,7 @@ namespace CareerLiveryManager.Core.Services;
 public sealed class AircraftScanner
 {
     private readonly CareerActivityDetector _activityDetector = new();
+    private readonly AircraftVariantDetector _variantDetector = new();
 
     /// <summary>
     /// Scans every package folder under <paramref name="officialPath"/>, reads its
@@ -60,13 +61,19 @@ public sealed class AircraftScanner
                 continue;
             }
 
-            var simObjectName = Path.GetFileName(Path.GetDirectoryName(liveriesDir)!);
+            var simObjectFolder = Path.GetDirectoryName(liveriesDir)!;
+            var simObjectName = Path.GetFileName(simObjectFolder);
+            var vendorDirs = Directory.EnumerateDirectories(liveriesDir).ToList();
+            var contentInfoThumbnail = FindContentInfoThumbnail(packageFolder);
+            var contentInfoThumbnailHash = contentInfoThumbnail is null ? null : HashFile(contentInfoThumbnail);
 
-            foreach (var vendorDir in Directory.EnumerateDirectories(liveriesDir))
+            // Each entry: where Career's livery is installed, and where the official liveries are.
+            var targets = PresetOnlyVendor(simObjectFolder, vendorDirs) is { } presetVendor
+                ? new[] { (VendorDir: Path.Combine(liveriesDir, presetVendor), OfficialDirs: (IReadOnlyList<string>)vendorDirs) }
+                : vendorDirs.Select(d => (VendorDir: d, OfficialDirs: (IReadOnlyList<string>)new[] { d })).ToArray();
+
+            foreach (var (vendorDir, officialDirs) in targets)
             {
-                var vendorName = Path.GetFileName(vendorDir);
-                var contentInfoThumbnail = FindContentInfoThumbnail(packageFolder);
-
                 candidates.Add(new Candidate
                 {
                     Title = title,
@@ -74,9 +81,10 @@ public sealed class AircraftScanner
                     ManifestPath = manifestPath,
                     SimObjectName = simObjectName,
                     VendorDir = vendorDir,
-                    VendorName = vendorName,
+                    VendorName = Path.GetFileName(vendorDir),
+                    OfficialLiveryVendorDirs = officialDirs,
                     ContentInfoThumbnailPath = contentInfoThumbnail,
-                    ContentInfoThumbnailHash = contentInfoThumbnail is null ? null : HashFile(contentInfoThumbnail),
+                    ContentInfoThumbnailHash = contentInfoThumbnailHash,
                 });
             }
         }
@@ -108,6 +116,9 @@ public sealed class AircraftScanner
             // Whether livery.cfg is actually supported can only be verified once the user picks a
             // livery source folder (see LiverySourceInspector) - not from the official package.
             var activities = _activityDetector.DetectActivities(c.VendorDir, c.SimObjectName);
+            var variants = activities.Count > 0
+                ? Array.Empty<AircraftVariantInfo>()
+                : _variantDetector.Detect(c.PackageFolder, c.OfficialLiveryVendorDirs, c.SimObjectName);
 
             result.Add(new AircraftInfo
             {
@@ -117,13 +128,43 @@ public sealed class AircraftScanner
                 SimObjectName = c.SimObjectName,
                 VendorPath = c.VendorDir,
                 VendorName = c.VendorName,
+                OfficialLiveryVendorPaths = c.OfficialLiveryVendorDirs,
                 IsSupported = true,
-                ThumbnailPath = usableContentInfoThumbnail ?? FindLiveryFolderThumbnail(c.VendorDir),
+                ThumbnailPath = usableContentInfoThumbnail ?? c.OfficialLiveryVendorDirs.Select(FindLiveryFolderThumbnail).FirstOrDefault(t => t is not null),
                 Activities = activities,
+                Variants = variants,
             });
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The vendor folder of the aircraft's versions ("presets\&lt;vendor&gt;") when the official
+    /// liveries are all somewhere else. Career looks for the livery in the vendor folder of the
+    /// version flown: the TFDi MD-11's versions are under "tfdi-design" and its liveries only in
+    /// painters' folders ("hues_ge", "hangar226_pw"...), so Career finds none and shows the plain
+    /// white base paint, and a livery installed beside the official ones (in "hues_ge") is never
+    /// used. Every other aircraft has its liveries in its versions' vendor folder ("inibuilds",
+    /// "asobo"), or no presets folder; null for those, and when the presets folder names more than
+    /// one vendor.
+    /// </summary>
+    internal static string? PresetOnlyVendor(string simObjectFolder, IReadOnlyList<string> liveryVendorDirs)
+    {
+        var presetsDir = Directory.EnumerateDirectories(simObjectFolder, "presets", MsfsFiles.TopDirectory).FirstOrDefault();
+        if (presetsDir is null)
+        {
+            return null;
+        }
+
+        var presetVendors = Directory.EnumerateDirectories(presetsDir).Select(Path.GetFileName).OfType<string>().ToList();
+        if (presetVendors.Count != 1 ||
+            liveryVendorDirs.Any(d => string.Equals(Path.GetFileName(d), presetVendors[0], StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return presetVendors[0];
     }
 
     private static string? FindLiveriesFolder(string packageFolder)
@@ -160,6 +201,11 @@ public sealed class AircraftScanner
     /// </summary>
     private static string? FindLiveryFolderThumbnail(string vendorDir)
     {
+        if (!Directory.Exists(vendorDir))
+        {
+            return null;
+        }
+
         return Directory.EnumerateDirectories(vendorDir)
             .OrderBy(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)
             .Select(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)
@@ -190,6 +236,7 @@ public sealed class AircraftScanner
         public required string SimObjectName { get; init; }
         public required string VendorDir { get; init; }
         public required string VendorName { get; init; }
+        public required IReadOnlyList<string> OfficialLiveryVendorDirs { get; init; }
         public string? ContentInfoThumbnailPath { get; init; }
         public string? ContentInfoThumbnailHash { get; init; }
     }

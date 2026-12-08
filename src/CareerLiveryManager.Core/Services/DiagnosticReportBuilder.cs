@@ -237,7 +237,19 @@ public sealed class DiagnosticReportBuilder
             var activities = aircraft.Activities.Count == 0
                 ? "none"
                 : string.Join(", ", aircraft.Activities.Select(a => $"{a.ActivityKey}={a.OfficialFolderName}"));
-            sb.AppendLine($"{aircraft.Title} | simobject={aircraft.SimObjectName} | vendor={aircraft.VendorName} | activities: {activities}");
+            var line = $"{aircraft.Title} | simobject={aircraft.SimObjectName} | vendor={aircraft.VendorName} | activities: {activities}";
+            if (aircraft.OfficialLiveryVendorPaths.Count > 0 &&
+                !aircraft.OfficialLiveryVendorPaths.SequenceEqual(new[] { aircraft.VendorPath }, StringComparer.OrdinalIgnoreCase))
+            {
+                line += $" | official liveries in: {string.Join(", ", aircraft.OfficialLiveryVendorPaths.Select(Path.GetFileName))}";
+            }
+
+            if (aircraft.HasVariants)
+            {
+                line += $" | versions: {string.Join(", ", aircraft.Variants.Where(v => !v.IsAllVersions).Select(v => v.RequiredTags))}";
+            }
+
+            sb.AppendLine(line);
         }
 
         if (data.Aircraft.Count == 0)

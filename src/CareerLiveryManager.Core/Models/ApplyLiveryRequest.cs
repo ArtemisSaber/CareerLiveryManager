@@ -22,6 +22,14 @@ public sealed class ApplyLiveryRequest
     /// CAREER_LIVERY_RESEARCH.md section 19.
     /// </summary>
     public AircraftActivityInfo? Activity { get; init; }
+
+    /// <summary>
+    /// The aircraft version the livery is for (the MD-11 freighter with GE engines...), or null for
+    /// every version. When set, the winning livery.cfg gets the version's required_tags, its name a
+    /// "!!" prefix so it beats an "All versions" livery on that version, and the package is told apart
+    /// from the other versions' packages. Never set together with <see cref="Activity"/>.
+    /// </summary>
+    public AircraftVariantInfo? Variant { get; init; }
 }
 
 public sealed class PlannedFile

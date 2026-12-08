@@ -41,6 +41,23 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
 
     public bool HasActivity => Activity is not null;
 
+    /// <summary>The aircraft version the livery is for (the MD-11 freighter with GE engines...), or
+    /// null for every version. "All versions" is passed in as null.</summary>
+    public AircraftVariantInfo? Variant { get; }
+
+    public bool HasVariant => Variant is not null;
+
+    /// <summary>The activity or version shown after "APPLY LIVERY", or empty.</summary>
+    public string SlotDisplayName => Activity?.DisplayName ?? Variant?.DisplayName ?? string.Empty;
+
+    public bool HasSlot => HasActivity || HasVariant;
+
+    /// <summary>The line under the aircraft name saying where the livery will be used.</summary>
+    public string SlotDescription =>
+        Activity is not null ? $"This livery will be used for {Activity.DisplayName} jobs."
+        : Variant is not null ? $"This livery will be used on the {Variant.DisplayName} version only. The other versions keep theirs."
+        : string.Empty;
+
     public ObservableCollection<LiverySourceInfo> DetectedLiveries { get; } = new();
 
     /// <summary>True once a folder has been chosen and contained at least one livery.</summary>
@@ -114,7 +131,8 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         LogService log,
         AppConfig config,
         AircraftInfo aircraft,
-        AircraftActivityInfo? activity = null)
+        AircraftActivityInfo? activity = null,
+        AircraftVariantInfo? variant = null)
     {
         _liveryInspector = liveryInspector;
         _packageBuilder = packageBuilder;
@@ -124,6 +142,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         _config = config;
         Aircraft = aircraft;
         Activity = activity;
+        Variant = activity is null && variant is { IsAllVersions: false } ? variant : null;
         RefreshSimRunning();
         LoadOfficialLiveries();
 
@@ -151,7 +170,9 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
     {
         try
         {
-            foreach (var livery in _officialLiveryProvider.List(Aircraft))
+            // For one version, only the official liveries made for it: another version's paint
+            // doesn't fit (a passenger fuselage's textures aren't the freighter's).
+            foreach (var livery in _officialLiveryProvider.List(Aircraft).Where(l => Variant is null || Variant.Accepts(l.RequiredTags)))
             {
                 OfficialLiveries.Add(livery);
             }
@@ -197,10 +218,43 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
         Preview = null;
         AircraftWarning = value is null
             ? string.Empty
-            : LiverySourceInspector.DescribeAircraftMismatch(value.DetectedSimObjectName, Aircraft.SimObjectName) ?? string.Empty;
+            : LiverySourceInspector.DescribeAircraftMismatch(value.DetectedSimObjectName, Aircraft.SimObjectName) ?? DescribeVariantMismatch(value) ?? string.Empty;
     }
 
-    partial void OnUseDynamicRegistrationChanged(bool value) => Preview = null;
+    /// <summary>
+    /// A warning when the livery was made for another version than the one being customized (its own
+    /// required_tags aren't all the version's): its textures are named for that version's parts, and
+    /// whatever they don't cover keeps the base paint. Null when it fits, or no version is chosen.
+    /// </summary>
+    private string? DescribeVariantMismatch(LiverySourceInfo livery)
+    {
+        if (Variant is null)
+        {
+            return null;
+        }
+
+        var cfgPath = Path.Combine(livery.DrFolderPath is not null && UseDynamicRegistration ? livery.DrFolderPath : livery.BaseFolderPath, "livery.cfg");
+        string? tags;
+        try
+        {
+            tags = File.Exists(cfgPath) ? LiveryCfgEditor.ParseRequiredTags(File.ReadAllText(cfgPath)) : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
+        return tags is null || Variant.Accepts(tags)
+            ? null
+            : $"This livery was made for the version with the tags \"{tags}\", not {Variant.DisplayName} (\"{Variant.RequiredTags}\"). " +
+              "It will be set to show on this version anyway, but the parts it doesn't paint for this version will stay in the plain base paint.";
+    }
+
+    partial void OnUseDynamicRegistrationChanged(bool value)
+    {
+        Preview = null;
+        OnSelectedLiveryChanged(SelectedLivery); // the DR folder's livery.cfg may name other tags
+    }
 
     partial void OnPreviewChanged(PackagePreview? value)
     {
@@ -486,11 +540,15 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
             // activity* (a Cargo Transport livery must never remove a Flightseeing one on the same
             // plane - see CAREER_LIVERY_RESEARCH.md section 19), so it can be replaced instead of
             // left behind.
+            // The same goes for aircraft versions: a livery for the MD-11 freighter replaces only the
+            // freighter's, and an "All versions" livery only the previous "All versions" one.
             var previousPackages = _installedPackagesManager.List(_config.CommunityPath)
                 .Where(p => string.Equals(p.AircraftSimObjectName, Aircraft.SimObjectName, StringComparison.OrdinalIgnoreCase))
-                .Where(p => Activity is null
-                    ? !p.HasActivity || IsLeftoverPc12RolePackage(p)
-                    : string.Equals(p.ActivityKey, Activity.ActivityKey, StringComparison.OrdinalIgnoreCase))
+                .Where(p => Activity is not null
+                    ? string.Equals(p.ActivityKey, Activity.ActivityKey, StringComparison.OrdinalIgnoreCase)
+                    : Variant is not null
+                        ? !p.HasActivity && string.Equals(p.VariantKey, Variant.Key, StringComparison.Ordinal)
+                        : (!p.HasActivity && !p.HasVariant) || IsLeftoverPc12RolePackage(p))
                 .ToList();
 
             if (previousPackages.Count > 0)
@@ -523,7 +581,9 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
 
             StatusMessageColor = "#3FBF8F";
             StatusMessage = $"Package created at: {packageFolder}\nOpen MSFS again so it rescans the Community folder.";
-            var activityNote = Activity is null ? string.Empty : $", activity='{Activity.ActivityKey}'";
+            var activityNote = Activity is not null ? $", activity='{Activity.ActivityKey}'"
+                : Variant is not null ? $", version='{Variant.RequiredTags}'"
+                : string.Empty;
             _log.Info($"Livery applied: aircraft='{Aircraft.Title}' ({Aircraft.SimObjectName}){activityNote}, " +
                       $"livery='{SelectedLivery.BaseFolderName}', official={IsOfficialSource}, useDr={UseDynamicRegistration}, package='{packageFolder}'.");
             foreach (var note in applyResult.Notes)
@@ -583,8 +643,9 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
     private ApplyLiveryRequest BuildRequest()
     {
         var activitySegment = Activity is null ? string.Empty : $"-{Activity.ActivityKey}";
+        var variantSegment = Variant is null ? string.Empty : "-" + Variant.Key.Replace(',', '-');
         var officialSegment = IsOfficialSource ? "-official" : string.Empty;
-        var packageName = $"career-livery-{Aircraft.SimObjectName}{activitySegment}{officialSegment}-{SelectedLivery!.BaseFolderName}".Replace(' ', '-');
+        var packageName = $"career-livery-{Aircraft.SimObjectName}{activitySegment}{variantSegment}{officialSegment}-{SelectedLivery!.BaseFolderName}".Replace(' ', '-');
 
         return new ApplyLiveryRequest
         {
@@ -593,6 +654,7 @@ public sealed partial class ApplyLiveryViewModel : ObservableObject, IDisposable
             UseDr = UseDynamicRegistration,
             PackageName = packageName,
             Activity = Activity,
+            Variant = Variant,
         };
     }
 }

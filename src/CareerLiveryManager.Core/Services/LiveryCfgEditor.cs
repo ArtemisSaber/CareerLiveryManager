@@ -91,13 +91,50 @@ public sealed partial class LiveryCfgEditor
 
     /// <summary>The value of "required_tags" in a livery.cfg's [Selection] section, quotes removed
     /// (e.g. "winglets"), or null when there is none.</summary>
-    public string? ReadRequiredTags(string liveryCfgPath)
+    public string? ReadRequiredTags(string liveryCfgPath) => ParseRequiredTags(File.ReadAllText(liveryCfgPath));
+
+    /// <summary><see cref="ReadRequiredTags"/> on livery.cfg text already read (e.g. from an
+    /// .fsarchive). Null for null text, no required_tags line, or an empty value.</summary>
+    public static string? ParseRequiredTags(string? liveryCfgText)
     {
-        var match = File.ReadLines(liveryCfgPath)
-            .Select(l => RequiredTagsRegex().Match(l))
+        if (liveryCfgText is null)
+        {
+            return null;
+        }
+
+        var match = liveryCfgText.Split('\n')
+            .Select(l => RequiredTagsRegex().Match(l.TrimEnd('\r')))
             .FirstOrDefault(m => m.Success);
 
-        return match?.Groups["value"].Value.Trim().Trim('"');
+        var value = match?.Groups["value"].Value.Trim().Trim('"').Trim();
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="requiredTags"/> the livery's only [Selection] required_tags, so the game
+    /// offers it on the aircraft versions carrying those tags and no other: any existing [Selection]
+    /// section is replaced by one at the top of the file. The rest is left as it was.
+    /// </summary>
+    public void SetRequiredTags(string liveryCfgPath, string requiredTags)
+    {
+        var lines = File.ReadAllLines(liveryCfgPath).ToList();
+        RemoveSection(lines, "Selection");
+
+        // Keep a leading comment block (official copies start with one) above the new section.
+        var insertAt = 0;
+        while (insertAt < lines.Count && lines[insertAt].TrimStart().StartsWith(';'))
+        {
+            insertAt++;
+        }
+
+        lines.InsertRange(insertAt, new[]
+        {
+            "[Selection]",
+            $"required_tags = \"{requiredTags.Replace("\"", string.Empty)}\"",
+            string.Empty,
+        });
+
+        File.WriteAllLines(liveryCfgPath, lines);
     }
 
     /// <summary>

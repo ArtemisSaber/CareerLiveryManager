@@ -768,6 +768,16 @@ Usuário testou a v1.2.5 de verdade (JAL, activity commercial) — **voltou a fi
 
 **Lição geral**: pra essa peça especificamente, só um arquivo no formato exato de "livery override" (simples, sem animação) é aceito pelo merge — não basta ser "geometria real e sem marca", tem que ser um arquivo do tipo certo. O attachment do próprio SimObject, mesmo sendo a fonte mais "correta" em teoria, não serve pra esse propósito.
 
+## 24. TFDi MD-11: pasta do fabricante e liveries por versão (2026-12-08)
+
+O TFDi MD-11 (Marketplace 2024, `tfdidesign-aircraft-md11`, SimObject `tfdi_design_md-11`) aparecia **todo branco** no Career. Essa é a pintura base do próprio avião (a miniatura dos presets é branca). Os 8 presets ficam em `presets/tfdi-design/`, mas as 18 liveries oficiais estão só em pastas de pintores (`hues_ge`, `hues_pw`, `hangar226_ge`, `hangar226_pw`), nenhuma em `liveries/tfdi-design/`. Mesmo havendo liveries PAX/GE em `hues_ge`, o Career não usava nenhuma. Isso bate com a hipótese da seção 17.3: o Career só olha a pasta "vendor" do avião, que aqui é a dos presets. A versão anterior do app instalava a livery `!oh-lga` em `hues_ge` (a pasta das oficiais), e o avião continuou branco. Em todos os outros aviões testados, as pastas dos presets e das liveries têm o mesmo nome (`inibuilds`, `asobo`, `ffx`, `microsoft`).
+
+Correção (`AircraftScanner.PresetOnlyVendor`): se `presets/` tem um único vendor e nenhuma livery oficial está numa pasta com esse nome, o pacote vai para `liveries/<vendor dos presets>/`. As liveries oficiais continuam sendo listadas das pastas dos pintores (`AircraftInfo.OfficialLiveryVendorPaths`). A cópia de uma livery oficial que aponta pros modelos originais usa `..\..\..\<pasta do pintor>\<livery>` em vez de `..\..\<livery>`. **Ainda não confirmado em jogo.**
+
+Versões: cada `livery.cfg` oficial do MD-11 tem `[SELECTION] required_tags` (`PAX,GE`, `F,GE`, `PAX,PW`, `F,PW`). O A330 tem 7 conjuntos (`a330_300_exterior, a330_eng_ge`...). Uma livery só é oferecida numa versão se todas as suas tags estiverem nela, e uma livery de passageiro no cargueiro deixa a fuselagem branca, porque as texturas têm nomes diferentes (`tf_md11_fuse1_pax_*` × `tf_md11_fuse1_f_*`). O app agora lê esses conjuntos (`AircraftVariantDetector`) e permite uma livery por versão. Ela recebe as `required_tags` da versão e o prefixo `!!`, para ficar na frente de uma livery "All versions" (`!`, sem tags), que também é oferecida nessa versão. **Ainda não confirmado em jogo** se o Career escolhe entre liveries com tags pela mesma ordem alfabética.
+
+O pacote "Pan American Pack FS24" (AJP) põe a cauda, as asas e as naceles numa pasta irmã sem `livery.cfg` (`fallback.1=..\..\Common_Files_PAA`). Como no 737 MAX (seção 22), essa pasta é copiada junto, agora também no MD-11. Só conta como pasta irmã uma referência que sobe exatamente dois níveis (`..\..\X`).
+
 ## Apêndice B — Formato `.fsarchive`
 
 Assinatura binária observada: `52 41 53 41` = ASCII `"RASA"`, seguida de bytes que parecem versão/contagem (`02 00 03 00 01 00 00 00 95 03 00 00`) e depois dados de alta entropia (aparentam estar comprimidos e/ou criptografados). Não foi feita nenhuma tentativa de decodificação — apenas documentado que o formato existe e é opaco. Isso não é um formato ZIP padrão nem um container reconhecível pelas ferramentas usadas nesta investigação.

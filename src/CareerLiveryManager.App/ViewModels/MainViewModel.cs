@@ -229,7 +229,7 @@ public sealed partial class MainViewModel : ObservableObject
         var vm = new AircraftListViewModel(_aircraftScanner, _installedPackagesManager, config, _log);
         vm.AircraftChosen += (_, aircraft) =>
         {
-            if (aircraft.HasActivities)
+            if (aircraft.HasActivities || aircraft.HasVariants)
             {
                 GoToAircraftDetail(aircraft);
             }
@@ -247,18 +247,19 @@ public sealed partial class MainViewModel : ObservableObject
         var config = _configService.Load();
         var vm = new AircraftDetailViewModel(aircraft, _installedPackagesManager, config);
         vm.ActivityChosen += (_, activity) => GoToApplyLivery(aircraft, activity.UsesStandardRecipe ? null : activity);
+        vm.VariantChosen += (_, variant) => GoToApplyLivery(aircraft, activity: null, variant);
         vm.BackRequested += (_, _) => GoToAircraftList();
         CurrentViewModel = vm;
         ShowHeader = true;
     }
 
-    private void GoToApplyLivery(Core.Models.AircraftInfo aircraft, Core.Models.AircraftActivityInfo? activity)
+    private void GoToApplyLivery(Core.Models.AircraftInfo aircraft, Core.Models.AircraftActivityInfo? activity, Core.Models.AircraftVariantInfo? variant = null)
     {
         var config = _configService.Load();
-        var vm = new ApplyLiveryViewModel(_liveryInspector, _packageBuilder, _installedPackagesManager, _simProcessChecker, _log, config, aircraft, activity);
+        var vm = new ApplyLiveryViewModel(_liveryInspector, _packageBuilder, _installedPackagesManager, _simProcessChecker, _log, config, aircraft, activity, variant);
         vm.BackRequested += (_, _) =>
         {
-            if (aircraft.HasActivities)
+            if (aircraft.HasActivities || aircraft.HasVariants)
             {
                 GoToAircraftDetail(aircraft);
             }

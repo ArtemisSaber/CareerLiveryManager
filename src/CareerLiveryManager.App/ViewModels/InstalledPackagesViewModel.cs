@@ -23,8 +23,9 @@ public sealed partial class InstalledPackageItem : ObservableObject
     public string AircraftSimObjectName => Info.AircraftSimObjectName;
     public string PackageFolder => Info.PackageFolder;
     public string? ThumbnailPath => Info.ThumbnailPath;
-    public bool HasActivity => Info.HasActivity;
-    public string ActivityDisplayName => Info.ActivityDisplayName;
+    // The badge shows the activity, or the aircraft version, the package is for.
+    public bool HasActivity => Info.HasSlot;
+    public string ActivityDisplayName => Info.SlotDisplayName;
 
     [ObservableProperty]
     private bool _isConfirmingRemove;
@@ -67,7 +68,7 @@ public sealed partial class InstalledPackagesViewModel : ObservableObject
         // picks which installed package's thumbnail to show, so that order is left alone.
         var ordered = _manager.List(_config.CommunityPath)
             .OrderBy(p => p.AircraftSimObjectName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(p => p.ActivityDisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.SlotDisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(p => p.Title, StringComparer.OrdinalIgnoreCase)
             .ToList();
 

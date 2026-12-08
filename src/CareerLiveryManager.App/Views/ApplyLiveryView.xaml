@@ -28,14 +28,14 @@
             <StackPanel Grid.Column="0">
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                     <TextBlock Text="APPLY LIVERY" Style="{StaticResource SectionLabel}"/>
-                    <TextBlock Text="{Binding Activity.DisplayName, StringFormat=' — {0}'}" Style="{StaticResource SectionLabel}"
+                    <TextBlock Text="{Binding SlotDisplayName, StringFormat=' — {0}'}" Style="{StaticResource SectionLabel}"
                                Foreground="{StaticResource AccentBrush}"
-                               Visibility="{Binding HasActivity, Converter={StaticResource BoolToVisibility}}"/>
+                               Visibility="{Binding HasSlot, Converter={StaticResource BoolToVisibility}}"/>
                 </StackPanel>
                 <TextBlock Text="{Binding Aircraft.Title}" FontSize="26" FontWeight="Bold"/>
-                <TextBlock Text="{Binding Activity.DisplayName, StringFormat='This livery will be used for {0} jobs.'}"
-                           Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,4,0,0"
-                           Visibility="{Binding HasActivity, Converter={StaticResource BoolToVisibility}}"/>
+                <TextBlock Text="{Binding SlotDescription}"
+                           Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Visibility="{Binding HasSlot, Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <Button Grid.Column="1" Content="Back" Style="{StaticResource SecondaryButton}" Command="{Binding BackCommand}" VerticalAlignment="Top"/>
         </Grid>
@@ -144,7 +144,7 @@
                                                        Visibility="{Binding ThumbnailPath, Converter={StaticResource NullToInverseVisibility}}"/>
                                         </Grid>
                                     </Border>
-                                    <TextBlock Text="{Binding FolderName}" FontSize="11" Margin="0,6,0,0" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="11" Margin="0,6,0,0" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Button>
                         </DataTemplate>

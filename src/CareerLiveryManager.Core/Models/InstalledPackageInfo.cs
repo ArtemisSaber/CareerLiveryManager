@@ -17,4 +17,18 @@ public sealed class InstalledPackageInfo
     public string ActivityDisplayName { get; init; } = string.Empty;
 
     public bool HasActivity => !string.IsNullOrEmpty(ActivityKey);
+
+    /// <summary>The aircraft version the package is for (<see cref="AircraftVariantInfo.Key"/>, e.g.
+    /// "f,ge"); empty for a package that applies to every version.</summary>
+    public string VariantKey { get; init; } = string.Empty;
+
+    /// <summary>Human-readable version name, e.g. "F · GE". Empty when <see cref="VariantKey"/> is.</summary>
+    public string VariantDisplayName { get; init; } = string.Empty;
+
+    public bool HasVariant => !string.IsNullOrEmpty(VariantKey);
+
+    /// <summary>The activity or version the package is for, for the UI; empty when it's for neither.</summary>
+    public string SlotDisplayName => HasActivity ? ActivityDisplayName : VariantDisplayName;
+
+    public bool HasSlot => HasActivity || HasVariant;
 }

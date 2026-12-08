@@ -60,6 +60,8 @@ public sealed class InstalledPackagesManager
                     ThumbnailPath = FindThumbnail(packageFolder, simObjectName, activityFolder),
                     ActivityKey = activityKey,
                     ActivityDisplayName = activityDisplay,
+                    VariantKey = GetString(root, "career_variant"),
+                    VariantDisplayName = GetString(root, "career_variant_display"),
                 });
             }
             catch (JsonException)
