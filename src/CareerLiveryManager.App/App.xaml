@@ -207,9 +207,14 @@
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                               Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                            <Popup x:Name="Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
-                                <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="6"
-                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260" Margin="0,4,0,0">
+                            <!-- Opaque and not animated: under Wine a transparent (layered) popup window, which
+                                 AllowsTransparency and the slide animation need, shows up black or empty. Hence
+                                 also square corners (rounded ones would leave unpainted corners) and an offset
+                                 instead of a transparent margin. -->
+                            <Popup x:Name="Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" VerticalOffset="4"
+                                   AllowsTransparency="False" Focusable="False" PopupAnimation="None">
+                                <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1"
+                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260">
                                     <ScrollViewer SnapsToDevicePixels="True">
                                         <ItemsPresenter/>
                                     </ScrollViewer>

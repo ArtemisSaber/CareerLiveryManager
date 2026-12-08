@@ -8,6 +8,7 @@ This file always lists every release, newest first, with a link to that version'
 - Added: a livery per aircraft version. An aircraft whose official liveries are made for different versions (TFDi MD-11 passenger/freighter with GE/PW engines, A330 -200/-300/P2F with GE/RR engines) gets a version screen. Pick a version to give it its own livery, written with that version's `required_tags` and a `!!` prefix so it beats an "All versions" livery there, or pick "All versions" for the previous behaviour. When a version is picked, only the official liveries made for it are offered, and a download made for another version gets a warning. Not yet confirmed in-game.
 - Fixed: on the TFDi MD-11, the livery was installed beside the official ones in a painter's folder (`hues_ge`...), which Career doesn't read, so the plane stayed plain white. It now goes in `tfdi-design`, the vendor folder of the aircraft's versions. The MD-11 is listed once instead of once per painter's folder. Not yet confirmed in-game.
 - Fixed: MD-11 liveries that take some textures from a shared folder (the AJP Pan Am pack's `Common_Files_PAA`) are installed with that folder.
+- Fixed: under Wine, a dropdown list (such as the livery picker of a pack with several liveries) opened as a black or empty box.
 
 ## [v1.3.5](docs/changelog/v1.3.5.md)
 - Changed: on the A320neo, A321 and LVFR A330-900, the livery is installed with a `!000` prefix and the Career tags, so Career should pick it over others - not yet confirmed in-game. Apply your livery again after updating. Other aircraft are unchanged.
